@@ -56,13 +56,23 @@ tree masih WIP ±1.600 file dan **tidak** direset.
   terverifikasi; chunk `/langganan` + `gads` ada di build.
 - Live: `/` 303, `/api/v1` 200, `/langganan` 303 (redirect login), `/saldo/top-up` 303. Tidak ada test order.
 
+## Deploy landing (Cloudflare Pages)
+
+- Build `pnpm --filter landing build` — sukses; 1.619 halaman; sitemap dipecah
+  money 44 / blog 1.394 / core 64 + news; `sitemap-0.xml` dihapus setelah indeks
+  aman.
+- Deploy direct upload: Pages production `6b54911e-b61c-4e09-a483-3f247be72472`
+  (`https://6b54911e.socio-id.pages.dev`) — **production**; 1.924 file terunggah.
+- Live `https://socio.id`: `/` 200, `robots.txt` 200 (`Content-Signal` +
+  sitemap index/news), `sitemap-index.xml` 200 (money → blog → core → news),
+  `news-sitemap.xml` 200, crawl boost “Panduan terkait” muncul di homepage.
+- `/layanan` & money page 308 → trailing slash → 200.
+
 ## Sisa / blocker
 
 1. Isi `PUBLIC_GADS_AW_ID`, `PUBLIC_GADS_CONVERSION_LABEL`,
    `PUBLIC_GADS_CONVERSION_VALUE` milik socio.id → baru tag/conversion hidup.
-2. Landing/SEO **belum di-deploy ke Cloudflare Pages** (manual, menunggu
-   approval owner; dist lokal sudah lolos build + sitemap split).
-3. Refresh `seo/indexed-urls.json` dari GSC produksi (`SEO_STATE_PATH=... node
+2. Refresh `seo/indexed-urls.json` dari GSC produksi (`SEO_STATE_PATH=... node
 seo/crawl-bridge.mjs`) sebelum mengukur crawl bridge.
-4. Integrasi crawl bridge ke blog setelah WIP `ArticlePage.astro` di-commit.
-5. Uji upload bukti 3MB (bukan order) setelah deploy dengan akun uji.
+3. Integrasi crawl bridge ke blog setelah WIP `ArticlePage.astro` di-commit.
+4. Uji upload bukti 3MB (bukan order) setelah deploy dengan akun uji.
