@@ -10,6 +10,10 @@ Disallow: /404
 
 # Sitemap discoverability
 Sitemap: https://socio.id/sitemap-index.xml
+Sitemap: https://socio.id/news-sitemap.xml
+
+# Content-Signal (keputusan owner): boleh dipakai search, AI input, AI training.
+Content-Signal: search=yes,ai-input=yes,ai-train=yes,use=reference
 
 # ===== AI crawlers (llms.txt consumption — SEO system §5) =====
 # Allowlist: kita GENERATE llms.txt + llms-full.txt untuk AI consumption.

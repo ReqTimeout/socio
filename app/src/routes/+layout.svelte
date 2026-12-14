@@ -1,9 +1,15 @@
 <script lang="ts">
   import "../app.css";
+  import { onMount } from "svelte";
   import { onNavigate } from "$app/navigation";
   import { Toast } from "@socio/ui";
+  import { gadsInit } from "$lib/gads";
 
   let { children } = $props();
+
+  onMount(() => {
+    gadsInit();
+  });
 
   // View Transitions API — cross-fade antar halaman ala native app.
   // Ref: https://svelte.dev/blog/view-transitions (pattern resmi SvelteKit).

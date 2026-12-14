@@ -29,6 +29,11 @@ FROM base AS runtime
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOST=0.0.0.0
+# adapter-node menolak body > limit dengan 413 SEBELUM form action jalan
+# (default 512K) — upload bukti transfer dari HP (3–8MB) tidak sempat sampai
+# guard 2MB. 10M beri ruang; client juga mengompres ke <380KB
+# (lib/compress-image.ts), jadi batas sebenarnya tetap dijaga action.
+ENV BODY_SIZE_LIMIT=10M
 WORKDIR /app
 COPY --from=build /app/app/build ./app/build
 COPY --from=build /app/app/node_modules ./app/node_modules

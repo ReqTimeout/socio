@@ -1,5 +1,13 @@
 ---
-import { totalLayanan, totalKategori, hargaMulai } from '../data/siteStats';
+import { totalLayanan } from '../data/siteStats';
+import {
+  absoluteUrl,
+  getCopy,
+  rssPath,
+  SITE_URL,
+  type HreflangAlternate,
+  type Locale,
+} from '../lib/i18n';
 import '../styles/global.css';
 import ConsentBanner from '../components/ConsentBanner.astro';
 // D0: import font aset → Astro kasih hashed URL stabil untuk preload
@@ -7,48 +15,81 @@ import soraWoff2 from '../fonts/sora-latin.woff2';
 import jakartaWoff2 from '../fonts/plus-jakarta-latin.woff2';
 
 const {
-  title = 'Socio.id — Panel SMM Termurah & Tercepat di Indonesia',
-  description = `Panel SMM reseller terpercaya: daftar Rp50.000, saldo Rp20.000 langsung jalan + harga reseller lebih murah di ${totalLayanan} layanan Instagram, TikTok, YouTube. Proses otomatis 24 jam, garansi refill.`,
+  title,
+  description,
+  locale = 'id',
+  canonical: canonicalProp,
+  alternates = [],
   dockCta = '',
-  // B4: adsense=true hanya di halaman artikel blog. Render meta account +
-  // loader pagead2 (lazy) HANYA jika PUBLIC_ADSENSE_CLIENT terisi.
   adsense = false,
-  // OG image per-halaman (artikel blog pakai foto Unsplash — CTR sosmed).
   ogImageOverride = '',
-} = Astro.props;
+} = Astro.props as {
+  title?: string;
+  description?: string;
+  locale?: Locale;
+  canonical?: string;
+  alternates?: HreflangAlternate[];
+  dockCta?: string;
+  adsense?: boolean;
+  ogImageOverride?: string;
+};
+const copy = getCopy(locale);
+const pageTitle = title ?? (locale === 'id'
+  ? 'Socio.id — Panel SMM Termurah & Tercepat di Indonesia'
+  : copy.meta.defaultTitle);
+const pageDescription = description ?? (locale === 'id'
+  ? `Panel SMM reseller terpercaya: daftar Rp50.000, saldo Rp20.000 langsung jalan + harga reseller lebih murah di ${totalLayanan} layanan Instagram, TikTok, YouTube. Proses otomatis 24 jam, garansi refill.`
+  : copy.meta.defaultDescription);
 const adsenseClient = import.meta.env.PUBLIC_ADSENSE_CLIENT as string | undefined;
-// GA4 — landing only (keputusan user 1 Okt 2026: app.socio.id tidak dilacak).
-// Karena hanya 1 host, gtag 'linker' tidak dipakai (tidak ada host kedua).
 const ga4Id = import.meta.env.PUBLIC_GA4_ID as string | undefined;
+// Google Ads socio.id — isi PUBLIC_GADS_AW_ID dengan AW-... milik akun .id.
+// Kosong = blok tidak dirender (tidak ada tag pihak lain yang ikut).
+const gadsId = import.meta.env.PUBLIC_GADS_AW_ID as string | undefined;
 const adsenseOn = adsense && !!adsenseClient;
-const canonical = new URL(Astro.url.pathname, Astro.site ?? 'https://socio.id').href;
-const ogImage = ogImageOverride || new URL('/og-image.png', Astro.site ?? 'https://socio.id').href;
+const site = (Astro.site ?? new URL(SITE_URL)).href;
+const canonical = canonicalProp
+  ? absoluteUrl(locale, canonicalProp, site)
+  : new URL(Astro.url.pathname, site).href;
+// Alternates are already fully-resolved URLs from blog-hreflang (or root-
+// relative by design). Do not re-run localePath here — a relative `/en/blog`
+// would otherwise become `/en/en/blog`.
+const normalizedAlternates = alternates.map((alternate) => ({
+  ...alternate,
+  href: /^https?:\/\//i.test(alternate.href)
+    ? alternate.href
+    : new URL(alternate.href, site).href,
+}));
+const ogImage = ogImageOverride || new URL('/og-image.png', site).href;
 ---
 
 <!doctype html>
-<html lang="id" class="scroll-smooth">
+<html lang={copy.meta.htmlLang} class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content={description} />
-    <meta name="keywords" content="panel SMM, beli follower, beli like, beli views, jasa follower Instagram, SMM termurah, SMM Indonesia, Socio.id" />
+    <meta name="description" content={pageDescription} />
+    <meta name="keywords" content={copy.meta.keywords} />
     <meta name="robots" content="index, follow" />
-    <meta name="language" content="Indonesian" />
+    <meta name="language" content={copy.meta.language} />
     <meta name="author" content="Socio.id" />
 
     <link rel="canonical" href={canonical} />
+    {normalizedAlternates.length > 1 && normalizedAlternates.map((alternate) => (
+      <link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />
+    ))}
 
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={pageDescription} />
     <meta property="og:image" content={ogImage} />
     <meta property="og:site_name" content="Socio.id" />
+    <meta property="og:locale" content={copy.meta.ogLocale} />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content={canonical} />
-    <meta name="twitter:title" content={title} />
-    <meta name="twitter:description" content={description} />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={pageDescription} />
     <meta name="twitter:image" content={ogImage} />
 
     {/* GA4 (G-MDJCW053XR) — Consent Mode v2 WAJIB: default 'denied' di-push
@@ -136,6 +177,102 @@ const ogImage = ogImageOverride || new URL('/og-image.png', Astro.site ?? 'https
       </script>
     )}
 
+    {gadsId && (
+      <script is:inline define:vars={{ gadsId }}>
+        // Google Ads socio.id — Consent Mode + gclid lintas domain.
+        // Blok ini SELALU dirender bila PUBLIC_GADS_AW_ID diisi, terpisah dari
+        // GA4 (jangan sampai tag Ads mati hanya karena GA4_ID kosong).
+        window.dataLayer = window.dataLayer || [];
+        if (typeof window.gtag !== 'function') {
+          window.gtag = function () { window.dataLayer.push(arguments); };
+        }
+
+        var stored = '';
+        try { stored = localStorage.getItem('socio_consent') || ''; } catch (e) {}
+        if (!stored) {
+          try {
+            var m = document.cookie.match(/(?:^|;\s*)socio_consent=([^;]+)/);
+            stored = m ? decodeURIComponent(m[1]) : '';
+          } catch (e) {}
+        }
+        var forced = false;
+        try {
+          forced = new URLSearchParams(location.search).get('consent') === 'off';
+          if (forced) {
+            stored = 'essential';
+            localStorage.setItem('socio_consent', 'essential');
+            document.cookie = 'socio_consent=essential;path=/;max-age=15552000;samesite=lax';
+          }
+        } catch (e) {}
+        var adOk = !forced && stored !== 'essential';
+
+        // Bila GA4 sudah memasang consent default, cukup update field iklan.
+        // Kalau tidak, pasang default sendiri sebelum gtag.js dimuat.
+        if (window.__ga4Loaded) {
+          window.gtag('consent', 'update', {
+            ad_storage: adOk ? 'granted' : 'denied',
+            ad_user_data: adOk ? 'granted' : 'denied',
+            ad_personalization: adOk ? 'granted' : 'denied',
+          });
+        } else {
+          window.gtag('consent', 'default', {
+            ad_storage: adOk ? 'granted' : 'denied',
+            ad_user_data: adOk ? 'granted' : 'denied',
+            ad_personalization: adOk ? 'granted' : 'denied',
+            analytics_storage: adOk ? 'granted' : 'denied',
+            wait_for_update: 500,
+          });
+        }
+
+        window.__loadAds = function () {
+          if (window.__adsLoaded) return;
+          window.__adsLoaded = true;
+          if (!window.__ga4Loaded) {
+            var s = document.createElement('script');
+            s.async = true;
+            s.src = 'https://www.googletagmanager.com/gtag/js?id=' + gadsId;
+            document.head.appendChild(s);
+            window.gtag('js', new Date());
+          }
+          window.gtag('config', gadsId, {
+            linker: { domains: ['socio.id', 'app.socio.id'], accept_incoming: true },
+          });
+        };
+        window.__adsLoaded = false;
+        if (adOk) window.__loadAds();
+        document.addEventListener('socio:ads-consent', function (e) {
+          if (e.detail && e.detail.granted) window.__loadAds();
+        });
+
+        // Teruskan gclid (URL iklan / cookie _gcl_aw) ke semua link app.socio.id.
+        document.addEventListener('click', function (ev) {
+          var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+          if (!a) return;
+          var href = a.getAttribute('href') || '';
+          if (href.indexOf('app.socio.id') === -1) return;
+          var gclid = '';
+          try { gclid = new URLSearchParams(location.search).get('gclid') || ''; } catch (e) {}
+          if (!gclid) {
+            try {
+              var m = document.cookie.match(/(?:^|;\s*)_gcl_aw=([^;]+)/);
+              if (m) {
+                var parts = decodeURIComponent(m[1]).split('.');
+                gclid = parts[parts.length - 1] || '';
+              }
+            } catch (e) {}
+          }
+          if (!gclid) return;
+          try {
+            var u = new URL(a.href);
+            if (!u.searchParams.get('gclid')) {
+              u.searchParams.set('gclid', gclid);
+              a.setAttribute('href', u.toString());
+            }
+          } catch (e) {}
+        }, true);
+      </script>
+    )}
+
     {adsenseOn && (
       <>
         <meta name="google-adsense-account" content={adsenseClient} />
@@ -170,24 +307,23 @@ const ogImage = ogImageOverride || new URL('/og-image.png', Astro.site ?? 'https
       </>
     )}
 
-    <script type="application/ld+json" is:inline>
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "Socio.id",
-        "description": "Panel SMM termurah dan tercepat di Indonesia untuk follower, like, view, dan SEO.",
-        "url": "https://socio.id",
-        "applicationCategory": "BusinessApplication",
-        "operatingSystem": "Web-based",
-        "offers": {
-          "@type": "Offer",
-          "price": "50000",
-          "priceCurrency": "IDR",
-          "priceValidUntil": "2027-12-31"
+    <script type="application/ld+json" set:html={JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: 'Socio.id',
+        description: copy.meta.appDescription,
+        url: 'https://socio.id',
+        applicationCategory: 'BusinessApplication',
+        operatingSystem: 'Web-based',
+        offers: {
+          '@type': 'Offer',
+          price: '50000',
+          priceCurrency: 'IDR',
+          priceValidUntil: '2027-12-31',
         },
-        "inLanguage": "id-ID"
-      }
-    </script>
+        inLanguage: copy.meta.schemaLanguage,
+      })}
+    />
 
     {/* S0: Organization (global) — JSON.stringify agar selalu JSON valid */}
     <script type="application/ld+json" set:html={JSON.stringify({
@@ -202,7 +338,9 @@ const ogImage = ogImageOverride || new URL('/og-image.png', Astro.site ?? 'https
           width: 512,
           height: 512,
         },
-        description: `Panel SMM reseller termurah dan tercepat di Indonesia. ${totalLayanan} layanan Instagram, TikTok, YouTube, Telegram, Spotify & SEO.`,
+        description: locale === 'id'
+          ? `Panel SMM reseller termurah dan tercepat di Indonesia. ${totalLayanan} layanan Instagram, TikTok, YouTube, Telegram, Spotify & SEO.`
+          : `${copy.meta.organizationDescription} ${totalLayanan} services across Instagram, TikTok, YouTube, Telegram, Spotify & SEO.`,
         sameAs: ['https://socio.id'],
         contactPoint: {
           '@type': 'ContactPoint',
@@ -219,7 +357,7 @@ const ogImage = ogImageOverride || new URL('/og-image.png', Astro.site ?? 'https
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="alternate" type="application/rss+xml" title="Blog Socio.id" href="/rss.xml" />
+    <link rel="alternate" type="application/rss+xml" title={copy.meta.rssTitle} href={rssPath(locale)} />
     <meta name="generator" content={Astro.generator} />
 
     <!-- D3: global reveal observer — trigger .reveal/.marker-swipe/.pop-in di
@@ -372,11 +510,11 @@ const ogImage = ogImageOverride || new URL('/og-image.png', Astro.site ?? 'https
       crossorigin
     />
 
-    <title>{title}</title>
+    <title>{pageTitle}</title>
   </head>
-  <body data-dock-cta={dockCta}>
+  <body data-dock-cta={dockCta} data-locale={locale}>
     <slot />
-    <ConsentBanner />
+    <ConsentBanner locale={locale} />
 
     {ga4Id && (
       // is:inline — script Astro akan ter-hoist keluar kondisi, inline menjaga

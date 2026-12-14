@@ -1,10 +1,21 @@
 <script lang="ts">
   import { enhance } from "$app/forms";
+  import { page } from "$app/stores";
   import { AuthBackdrop, Button, Icon, Sparko } from "@socio/ui";
   import { renderTurnstile } from "$lib/turnstile";
+  import { fireResellerSignupConversion } from "$lib/gads";
   import type { ActionData } from "./$types";
 
   let { data, form } = $props<{ data: typeof data; form: ActionData }>();
+
+  // Google Ads — hanya registrasi reseller (SIGNUP), bukan member gratis.
+  // Guard double-fire ada di gads.ts (sessionStorage + ONE_PER_CLICK).
+  $effect(() => {
+    if ($page.url.searchParams.get("registered") === "reseller") {
+      fireResellerSignupConversion();
+    }
+  });
+
   let loading = $state(false);
   let showPassword = $state(false);
   let capsLockOn = $state(false);

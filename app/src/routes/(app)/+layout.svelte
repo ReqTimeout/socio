@@ -80,6 +80,7 @@
   }[] = $derived([
     { href: "/", label: "Home", icon: "home", section: "Menu" },
     { href: "/pesanan", label: "Pesanan", icon: "receipt", section: "Menu" },
+    { href: "/langganan", label: "Langganan", icon: "calendar", section: "Menu" },
     { href: "/refill", label: "Refill", icon: "refresh", section: "Menu" },
     {
       href: "/saldo",
@@ -132,6 +133,7 @@
     "/layanan": "Katalog Layanan",
     "/pesan": "Buat Pesanan",
     "/pesanan": "Riwayat Pesanan",
+    "/langganan": "Langganan",
     "/saldo": "Saldo",
     "/saldo/top-up": "Top Up Saldo",
     "/saldo/riwayat": "Riwayat Saldo",
@@ -357,6 +359,14 @@
           class="flex items-center justify-between rounded-xl px-3 py-3 text-sm font-medium hover:bg-ink-50"
         >
           <span class="flex items-center gap-2"><Icon name="wallet" size={16} /> Riwayat saldo</span
+          ><span class="text-ink-500">›</span>
+        </a>
+        <a
+          href="/langganan"
+          onclick={() => (showAccountSheet = false)}
+          class="flex items-center justify-between rounded-xl px-3 py-3 text-sm font-medium hover:bg-ink-50"
+        >
+          <span class="flex items-center gap-2"><Icon name="calendar" size={16} /> Langganan</span
           ><span class="text-ink-500">›</span>
         </a>
         <a

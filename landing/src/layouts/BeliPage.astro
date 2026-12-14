@@ -16,6 +16,10 @@ import prices from '../data/prices.json';
 import { beliBySlug } from '../data/beli-pages';
 import type { BeliPageData } from '../data/beli-pages';
 import RelatedArticles from '../components/RelatedArticles.astro';
+import TopicArticles from '../components/TopicArticles.astro';
+import CrawlBoost from '../components/CrawlBoost.astro';
+import ContextArt from '../components/ContextArt.astro';
+import ContextBackdrop from '../components/ContextBackdrop.astro';
 
 interface Props {
   page: BeliPageData;
@@ -35,8 +39,8 @@ const all = prices.top as Array<{
 }>;
 const main =
   all.find((s) => s.name.includes(page.serviceMatch)) ??
-  all.find((s) => s.platform === page.platform) ??
-  all[0];
+  all.find((s) => s.platform === page.platform);
+if (!main) throw new Error(`Harga katalog tidak cocok untuk ${page.slug} (${page.serviceMatch})`);
 const related = all
   .filter((s) => s.name !== main.name)
   .sort((a, b) => {
@@ -155,8 +159,9 @@ const howToSchema = {
   <FloatingWhatsApp client:load />
 
   <!-- #1 Hero: H1 keyword + harga mulai + CTA -->
-  <header class="bg-[var(--paper)] pb-12 pt-32 md:pb-16 md:pt-40">
-    <div class="mx-auto max-w-6xl px-5 md:px-8">
+  <header class="relative isolate overflow-hidden bg-[var(--paper)] pb-12 pt-32 md:pb-16 md:pt-40">
+    <ContextBackdrop kind="money" platform={page.platform} />
+    <div class="relative z-10 mx-auto max-w-6xl px-5 md:px-8">
       <nav aria-label="Breadcrumb" class="reveal text-[12px] font-medium text-ink-3">
         <a href="/" class="hover:text-ink underline-offset-2 hover:underline">Beranda</a>
         <span aria-hidden="true"> / </span>
@@ -188,23 +193,27 @@ const howToSchema = {
           </div>
         </div>
         <!-- Inline-stat harga mulai + doodle anotasi (V2 §6.3: 1/halaman, D-2) -->
-        <div class="reveal relative rounded-2xl border border-[var(--hairline)] bg-[var(--paper-2)] p-6 md:justify-self-end" style="--d: 80ms">
-          <p class="text-[11px] font-bold uppercase tracking-widest text-ink-3">Harga member mulai</p>
-          <p class="num mt-1 font-display text-3xl font-bold text-ink">{fmt(startPrice)}<span class="text-base font-semibold text-ink-2">/1k</span></p>
-          <p class="mt-2 text-[13px] leading-relaxed text-ink-2">
-            Reseller <strong class="text-ink">{fmt(startRow.priceReseller)}</strong>/1k — daftar Rp50.000, saldo Rp20.000 langsung jalan.
-          </p>
-          <p class="font-hand mt-2 -rotate-2 text-[21px] leading-none text-ink-2" aria-hidden="true">
-            tanpa password, link doang <Doodle name="underline" class="mt-0.5 h-2.5 w-28" />
-          </p>
+        <div class="reveal min-w-0 md:justify-self-end">
+          <ContextArt kind="money" platform={page.platform} class="mb-4" />
+          <div class="relative rounded-2xl border border-[var(--hairline)] bg-[var(--paper-2)] p-6" style="--d: 80ms">
+            <p class="text-[11px] font-bold uppercase tracking-widest text-ink-3">Harga member mulai</p>
+            <p class="num mt-1 font-display text-3xl font-bold text-ink">{fmt(startPrice)}<span class="text-base font-semibold text-ink-2">/1k</span></p>
+            <p class="mt-2 text-[13px] leading-relaxed text-ink-2">
+              Reseller <strong class="text-ink">{fmt(startRow.priceReseller)}</strong>/1k — daftar Rp50.000, saldo Rp20.000 langsung jalan.
+            </p>
+            <p class="font-hand mt-2 -rotate-2 text-[21px] leading-none text-ink-2" aria-hidden="true">
+              tanpa password, link doang <Doodle name="underline" class="mt-0.5 h-2.5 w-28" />
+            </p>
+          </div>
         </div>
       </div>
     </div>
   </header>
 
   <!-- #2 Tabel harga real -->
-  <section class="bg-[var(--paper)] pb-16 md:pb-24" aria-labelledby="harga-title">
-    <div class="mx-auto max-w-6xl px-5 md:px-8">
+  <section class="relative isolate overflow-hidden bg-[var(--paper)] pb-16 md:pb-24" aria-labelledby="harga-title">
+    <ContextBackdrop kind="money" platform={page.platform} class="opacity-70" />
+    <div class="relative z-10 mx-auto max-w-6xl px-5 md:px-8">
       <div class="reveal flex flex-wrap items-end justify-between gap-3">
         <h2 id="harga-title" class="font-display text-[length:var(--text-h2)] font-bold tracking-tight text-ink">
           Harga real, langsung dari katalog
@@ -338,6 +347,7 @@ const howToSchema = {
 
   <!-- B11: mesh money page → artikel blog (build-time, max 3 per platform) -->
   <RelatedArticles platform={page.platform} />
+  <TopicArticles moneySlug={page.slug} />
 
   <!-- #7 CTA final dark full-bleed -->
   <section class="bg-[var(--dark-panel)] py-20 text-[var(--on-dark)] isolate md:py-24" aria-labelledby="cta-beli-title">
@@ -359,6 +369,8 @@ const howToSchema = {
       </div>
     </div>
   </section>
+
+  <CrawlBoost title={page.keyword} description={page.description} excludeHref={`/${page.slug}`} />
 
   <Footer />
 

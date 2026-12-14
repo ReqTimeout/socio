@@ -6,13 +6,14 @@ import { getCollection } from 'astro:content';
 // W2 (1 Okt 2026): homepage sebelumnya TIDAK punya jalur sama sekali ke artikel
 // (cuma navbar). Tambahkan 3 artikel terbaru + link ke /blog — jalur crawl dari
 // halaman paling otoritatif ke artikel.
-const latestPosts = (await getCollection('blog', ({ data }) => !data.draft))
+const latestPosts = (await getCollection('blog', ({ data }) => !data.draft && data.lang === 'id'))
   .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf())
   .slice(0, 3);
 import Layout from '../layouts/Layout.astro';
 import Navbar from '../components/Navbar.svelte';
 import FloatingTabDock from '../components/FloatingTabDock.svelte';
 import Footer from '../components/Footer.astro';
+import CrawlBoost from '../components/CrawlBoost.astro';
 import HeroMockup from '../components/HeroMockup.svelte';
 import LiveTicker from '../components/LiveTicker.astro';
 import LiveOrderToast from '../components/LiveOrderToast.svelte';
@@ -236,6 +237,8 @@ const webPageSchema = {
   <FinalCTA client:visible />
 
   </main>
+
+  <CrawlBoost title={pageTitle} description={pageDesc} />
 
   <Footer />
 

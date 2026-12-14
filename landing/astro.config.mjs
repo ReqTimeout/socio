@@ -31,8 +31,36 @@ export default defineConfig({
     svelte(),
     mdx(),
     sitemap({
+      // Jangan masukkan URL utilitas/duplikat ke sitemap: API, 404, twin .md,
+      // dan halaman pagination arsip. Sitemap harus berisi URL kanonik saja.
+      filter(page) {
+        const p = new URL(page).pathname;
+        if (p.startsWith("/api/") || p === "/404") return false;
+        if (p.endsWith(".md")) return false;
+        if (/^\/(?:en\/)?blog\/page\/\d+\/?$/.test(p)) return false;
+        return true;
+      },
       serialize(item) {
-        const m = item.url.match(/^https:\/\/socio\.id\/blog\/([^/]+)\/?$/);
+        const p = new URL(item.url).pathname;
+        const isMoney = /^\/(?:en\/)?(?:beli-|buy-|jasa-|smm-panel)/.test(p);
+        const isBlog = /^\/(?:en\/)?blog\/[^/]+\/?$/.test(p);
+        const isPillar =
+          /^\/(?:en\/)?(?:layanan|reseller|industri|kota)?\/?$/.test(p);
+        item.priority = isMoney ? 1.0 : isPillar ? 0.9 : isBlog ? 0.8 : 0.7;
+        item.changefreq =
+          isMoney || isBlog ? "weekly" : isPillar ? "weekly" : "monthly";
+        if (
+          p === "/privacy" ||
+          p === "/privacy/" ||
+          p === "/tos" ||
+          p === "/tos/"
+        ) {
+          item.priority = 0.5;
+          item.changefreq = "yearly";
+        }
+        const m = item.url.match(
+          /^https:\/\/socio\.id\/(?:en\/)?blog\/([^/]+)\/?$/,
+        );
         if (m && m[1] !== "page") {
           const base = bannerFor(m[1], categoryOf(m[1]));
           item.img = [{ url: `${BANNER_URL}/hero-${base}-en-1200x675.webp` }];

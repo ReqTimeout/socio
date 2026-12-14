@@ -1,0 +1,59 @@
+# Handoff v2 — Port socio.my → socio.id (14 Des 2026)
+
+Sumber: `socio.my/_handoff/2026-12-14-socio-id-port-from-socio-my.md` @ `17840086`.
+Audit ulang `socio.id` dilakukan pada HEAD `f87e94c` (di atas `febf601`); working
+tree masih WIP ±1.600 file dan **tidak** direset.
+
+## Status per item
+
+| Item | Status | Catatan |
+|---|---|---|
+| Order F1–F12 | **DONE sebelumnya** | `packages/core/src/order-input.ts`; tidak di-port ulang |
+| F6 `username_input` + admin | **DONE** | sudah live `f87e94c`; admin “Username / sumber” |
+| §2 Fix 413 upload bukti | **DONE** | `BODY_SIZE_LIMIT=10M` + `compress-image.ts` + `use:enhance` kompres |
+| §3 Google Ads conversion | **KODE SIAP, ENV-GATED** | butuh `PUBLIC_GADS_AW_ID` + `PUBLIC_GADS_CONVERSION_LABEL` milik .id |
+| §4 `/langganan` | **DONE** | read-only, status provider live, nav sidebar + akun mobile |
+| §5.1 Sitemap split + news | **DONE** | money/blog/core + `news-sitemap.xml`; filter + priority |
+| §5.2 Robots Content-Signal | **DONE** | `Content-Signal` + sitemap index/news + allowlist AI tetap |
+| §5.3 Crawl bridge | **DONE (hub/money)** | manifest GSC + komponen di `/`, `/layanan`, money page |
+
+## Keputusan & batasan
+
+- **Tidak ada test order uang nyata.** Tidak ada konversi Ads palsu.
+- **Google Ads belum aktif** karena akun Google Ads yang terhubung hanya
+  `Beriklan Ads`, `Beriklan Agency`, `Menantu Resort` — bukan akun socio.id.
+  Jangan salin AW ID/label .my. Isi env di atas setelah owner membuat conversion
+  action `socio.id - Registration Reseller` (SIGNUP, ONE_PER_CLICK, 30 hari).
+- Consent Ads: default granted bila belum ada pilihan; `socio_consent=essential`
+  = denied. Landing memakai linker `socio.id` ↔ `app.socio.id` + teruskan
+  `?gclid` ke link app. App mem-fire conversion hanya saat
+  `/login?registered=reseller`, dengan guard sessionStorage.
+- Sitemap split: `sitemap-money-id.xml`, `sitemap-money-en.xml` (bila ada),
+  `sitemap-blog-id.xml`, `sitemap-blog-en.xml` (bila ada), `sitemap-core.xml`,
+  lalu `news-sitemap.xml` di indeks. `sitemap-0.xml` dihapus hanya setelah
+  indeks baru ditulis dan semua invariant partisi lulus.
+- `landing/src/pages/blog/[slug].astro` dan `ArticlePage.astro` masih WIP
+  (untracked) — **tidak disentuh**; crawl bridge dipasang di hub money/halaman
+  uang. Integrasi blog menyusul saat WIP itu stabil.
+- Manifest crawl bridge dibuat dari `seo/state.json` lokal (2 indexed, 1503
+  pending). Refresh dari state GSC produksi sebelum mengukur coverage.
+
+## Verifikasi
+
+- `pnpm --filter app check` — 0 error.
+- `pnpm --filter app build` — sukses.
+- `pnpm --filter @socio/core test` — seluruh suite lulus.
+- `pnpm --filter landing check` — 0 error (30 hint lama).
+- `pnpm --filter landing build` — sukses; 1.502 URL dipecah; index berisi
+  money/blog/core/news; `news-sitemap.xml` 200 (kosong bila tiada artikel 48 jam).
+- Sitemap idempoten: run kedua `seo/fix-sitemap.mjs` tidak mengubah bait.
+- **Tiada test order / upload bukti produksi** (butuh akun & deposit nyata).
+
+## Sisa / blocker
+
+1. Isi `PUBLIC_GADS_AW_ID`, `PUBLIC_GADS_CONVERSION_LABEL`,
+   `PUBLIC_GADS_CONVERSION_VALUE` milik socio.id → baru tag/conversion hidup.
+2. Refresh `seo/indexed-urls.json` dari GSC produksi (`SEO_STATE_PATH=... node
+   seo/crawl-bridge.mjs`) setelah deploy.
+3. Integrasi crawl bridge ke blog setelah WIP `ArticlePage.astro` di-commit.
+4. Uji upload bukti 3MB (bukan order) setelah deploy dengan akun uji.

@@ -16,6 +16,7 @@
   import { haptic } from "@socio/ui";
   import { copy } from "@socio/core/copy";
   import { formatRupiah } from "$lib/format";
+  import { compressProofField } from "$lib/compress-image";
   import { applyAction, enhance } from "$app/forms";
   import { goto } from "$app/navigation";
   import type { ActionData, PageData } from "./$types";
@@ -90,6 +91,8 @@
   }
 
   let proofFile: File | null = $state(null);
+  // Saat kompres + kirim: tombol disabled agar tidak submit ganda (fix 413).
+  let proofBusy = $state(false);
 
   function copyBca() {
     navigator.clipboard?.writeText(data.bcaNumber);
@@ -494,8 +497,13 @@
     method="POST"
     action="?/uploadProof"
     enctype="multipart/form-data"
-    use:enhance={() => {
+    use:enhance={async ({ formData }) => {
+      // 413 fix: adapter-node menolak body besar SEBELUM action jalan, jadi
+      // guard 2MB tidak sempat berbicara. Kompres di client dulu.
+      proofBusy = true;
+      await compressProofField(formData);
       return async ({ result }) => {
+        proofBusy = false;
         if (result.type === "failure") {
           toast((result.data as any)?.error ?? "Gagal upload", "error");
         } else {
@@ -531,7 +539,9 @@
         <div class="mt-2 text-xs text-success">✓ {proofFile.name}</div>
       {/if}
     </div>
-    <Button type="submit" class="w-full" disabled={!proofFile}>Upload Bukti</Button>
+    <Button type="submit" class="w-full" disabled={!proofFile || proofBusy}>
+      {proofBusy ? "Memproses..." : "Upload Bukti"}
+    </Button>
   </form>
 </Sheet>
 

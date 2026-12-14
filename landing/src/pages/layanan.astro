@@ -3,9 +3,11 @@ import Layout from '../layouts/Layout.astro';
 import Navbar from '../components/Navbar.svelte';
 import FloatingTabDock from '../components/FloatingTabDock.svelte';
 import Footer from '../components/Footer.astro';
+import CrawlBoost from '../components/CrawlBoost.astro';
 import PlatformDirectory from '../components/PlatformDirectory.astro';
 import TopLayananTable from '../components/TopLayananTable.svelte';
 import KategoriExplainer from '../components/KategoriExplainer.astro';
+import TopicArticles from '../components/TopicArticles.astro';
 import prices from '../data/prices.json';
 import { hargaMulai } from '../data/siteStats';
 import { moneyPagesByPlatform } from '../lib/money-links';
@@ -151,6 +153,7 @@ const breadcrumbSchema = {
 
   <!-- #5 Kategori explainer -->
   <KategoriExplainer />
+  <TopicArticles moneySlug="layanan" />
 
   <!-- #6 CTA dark -->
   <section class="relative overflow-hidden bg-[var(--dark-panel)] py-20 text-[var(--on-dark)] isolate md:py-24" aria-labelledby="cta-l-title">
@@ -170,6 +173,8 @@ const breadcrumbSchema = {
       </div>
     </div>
   </section>
+
+  <CrawlBoost title={`Layanan SMM: ${total} layanan`} description={`Katalog ${total} layanan SMM: Instagram, TikTok, YouTube, Telegram, Spotify & ${cats} kategori.`} />
 
   <Footer />
 
