@@ -33,7 +33,9 @@ export function startCron(): void {
         UPDATE ${cronRuns} SET status = 'error', error = 'Proses restart saat job berjalan', finished_at = NOW()
         WHERE ${cronRuns.status} = 'running' AND ${cronRuns.createdAt} < DATE_SUB(NOW(), INTERVAL 30 MINUTE)
       `);
-    } catch {}
+    } catch (e) {
+      console.error("[cron] reap failed:", (e as { message?: string })?.message ?? e);
+    }
   })();
 
   for (const def of CRON_JOBS) {
