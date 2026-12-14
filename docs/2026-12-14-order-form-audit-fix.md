@@ -65,10 +65,18 @@ dan preview client supaya tidak ada lagi paritas yang berbeda.
 - `app/tsconfig.json` mendapat `allowImportingTsExtensions` karena helper core
   memakai import `.ts` agar bisa dijalankan langsung oleh Node test runner.
 
+## Deploy
+
+- Commit: `febf601` (`fix(order): audit form — validasi input & qty per tipe (F1-F12)`).
+- Deploy Coolify: `cf6fv1hrbudt8lkg5mrasolz` — **finished**.
+- Live: `app.socio.id` root 303, `/api/v1` 200; container
+  `nqsjafrei6k8dkup1pxkcuwf-20261214T060104` memuat chunk `order-input`.
+- Token deploy sementara sudah dihapus (sisa 0).
+
 ## Belum dilakukan
 
-- Commit/push/deploy menunggu approval owner.
 - Uji manual end-to-end di browser (mobile 360×640) untuk semua tipe layanan.
+- Uji order nyata sengaja TIDAK dilakukan (instruksi owner: ini uang).
 - Verifikasi distribusi `min/max` Custom Comments langsung dari DB produksi.
 - Residual risk lama: crash tepat setelah provider sukses sebelum
   `settleOrderProviderId` masih bisa memicu auto-refund cron setelah 30 menit.
