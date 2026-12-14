@@ -6,16 +6,16 @@ tree masih WIP ±1.600 file dan **tidak** direset.
 
 ## Status per item
 
-| Item | Status | Catatan |
-|---|---|---|
-| Order F1–F12 | **DONE sebelumnya** | `packages/core/src/order-input.ts`; tidak di-port ulang |
-| F6 `username_input` + admin | **DONE** | sudah live `f87e94c`; admin “Username / sumber” |
-| §2 Fix 413 upload bukti | **DONE** | `BODY_SIZE_LIMIT=10M` + `compress-image.ts` + `use:enhance` kompres |
-| §3 Google Ads conversion | **KODE SIAP, ENV-GATED** | butuh `PUBLIC_GADS_AW_ID` + `PUBLIC_GADS_CONVERSION_LABEL` milik .id |
-| §4 `/langganan` | **DONE** | read-only, status provider live, nav sidebar + akun mobile |
-| §5.1 Sitemap split + news | **DONE** | money/blog/core + `news-sitemap.xml`; filter + priority |
-| §5.2 Robots Content-Signal | **DONE** | `Content-Signal` + sitemap index/news + allowlist AI tetap |
-| §5.3 Crawl bridge | **DONE (hub/money)** | manifest GSC + komponen di `/`, `/layanan`, money page |
+| Item                        | Status                   | Catatan                                                              |
+| --------------------------- | ------------------------ | -------------------------------------------------------------------- |
+| Order F1–F12                | **DONE sebelumnya**      | `packages/core/src/order-input.ts`; tidak di-port ulang              |
+| F6 `username_input` + admin | **DONE**                 | sudah live `f87e94c`; admin “Username / sumber”                      |
+| §2 Fix 413 upload bukti     | **DONE**                 | `BODY_SIZE_LIMIT=10M` + `compress-image.ts` + `use:enhance` kompres  |
+| §3 Google Ads conversion    | **KODE SIAP, ENV-GATED** | butuh `PUBLIC_GADS_AW_ID` + `PUBLIC_GADS_CONVERSION_LABEL` milik .id |
+| §4 `/langganan`             | **DONE**                 | read-only, status provider live, nav sidebar + akun mobile           |
+| §5.1 Sitemap split + news   | **DONE**                 | money/blog/core + `news-sitemap.xml`; filter + priority              |
+| §5.2 Robots Content-Signal  | **DONE**                 | `Content-Signal` + sitemap index/news + allowlist AI tetap           |
+| §5.3 Crawl bridge           | **DONE (hub/money)**     | manifest GSC + komponen di `/`, `/layanan`, money page               |
 
 ## Keputusan & batasan
 
@@ -49,11 +49,20 @@ tree masih WIP ±1.600 file dan **tidak** direset.
 - Sitemap idempoten: run kedua `seo/fix-sitemap.mjs` tidak mengubah bait.
 - **Tiada test order / upload bukti produksi** (butuh akun & deposit nyata).
 
+## Deploy app
+
+- Commit `7353505`; Coolify `yvyawoeuzk6uogqnurr91hg7` — **finished**.
+- Container `nqsjafrei6k8dkup1pxkcuwf-20261214T082213`; `BODY_SIZE_LIMIT=10M`
+  terverifikasi; chunk `/langganan` + `gads` ada di build.
+- Live: `/` 303, `/api/v1` 200, `/langganan` 303 (redirect login), `/saldo/top-up` 303. Tidak ada test order.
+
 ## Sisa / blocker
 
 1. Isi `PUBLIC_GADS_AW_ID`, `PUBLIC_GADS_CONVERSION_LABEL`,
    `PUBLIC_GADS_CONVERSION_VALUE` milik socio.id → baru tag/conversion hidup.
-2. Refresh `seo/indexed-urls.json` dari GSC produksi (`SEO_STATE_PATH=... node
-   seo/crawl-bridge.mjs`) setelah deploy.
-3. Integrasi crawl bridge ke blog setelah WIP `ArticlePage.astro` di-commit.
-4. Uji upload bukti 3MB (bukan order) setelah deploy dengan akun uji.
+2. Landing/SEO **belum di-deploy ke Cloudflare Pages** (manual, menunggu
+   approval owner; dist lokal sudah lolos build + sitemap split).
+3. Refresh `seo/indexed-urls.json` dari GSC produksi (`SEO_STATE_PATH=... node
+seo/crawl-bridge.mjs`) sebelum mengukur crawl bridge.
+4. Integrasi crawl bridge ke blog setelah WIP `ArticlePage.astro` di-commit.
+5. Uji upload bukti 3MB (bukan order) setelah deploy dengan akun uji.
