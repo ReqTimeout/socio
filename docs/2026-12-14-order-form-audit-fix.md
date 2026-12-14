@@ -73,6 +73,9 @@ dan preview client supaya tidak ada lagi paritas yang berbeda.
 - Live: `app.socio.id` root 303, `/api/v1` 200; container
   `nqsjafrei6k8dkup1pxkcuwf-20261214T060104` memuat chunk `order-input`.
 - Token deploy sementara sudah dihapus (sisa 0).
+- Susulan 3: commit `f87e94c`, deploy `kivvxf4fvy6y6m1ezcixwmff` —
+  **finished**; container `...20261214T071951`; kolom `orders.username_input`
+  terverifikasi `TEXT NULL` lewat query production.
 
 ## Susulan 3 — Username input di admin (2026-12-14)
 
