@@ -46,6 +46,10 @@ async function postForm(
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
+    // Tanpa timeout, request order bisa menggantung menahan saldo user. Timeout
+    // = respons provider TIDAK diketahui (order mungkin sudah dibuat) → caller
+    // wajib memperlakukan sebagai ambigu, bukan "pasti gagal".
+    signal: AbortSignal.timeout(30_000),
   });
   const text = await res.text();
   let json: any;
@@ -54,18 +58,25 @@ async function postForm(
   } catch {
     throw new Error(`SMMturk non-JSON response: ${text.slice(0, 200)}`);
   }
-  if (json.error) throw new Error(`Provider error: ${JSON.stringify(json.error)}`);
+  if (json.error)
+    throw new Error(`Provider error: ${JSON.stringify(json.error)}`);
   return json;
 }
 
 /** Balance untuk provider tertentu (pakai URL + key-nya sendiri). */
-export async function smmturkBalanceFor(endpoint: string, key: string): Promise<number> {
+export async function smmturkBalanceFor(
+  endpoint: string,
+  key: string,
+): Promise<number> {
   const json = await postForm({ action: "balance" }, endpoint, key);
   return Number(json.balance ?? json.remained ?? 0);
 }
 
 /** Services untuk provider tertentu (pakai URL + key-nya sendiri). */
-export async function smmturkServicesFor(endpoint: string, key: string): Promise<SmmturkService[]> {
+export async function smmturkServicesFor(
+  endpoint: string,
+  key: string,
+): Promise<SmmturkService[]> {
   const json = await postForm({ action: "services" }, endpoint, key);
   return Array.isArray(json) ? (json as SmmturkService[]) : [];
 }
@@ -116,10 +127,14 @@ export async function smmturkAddFor(
     extra?: Record<string, string>;
   },
 ): Promise<SmmturkOrderResult> {
-  const form: Record<string, string> = { action: "add", service: params.service };
+  const form: Record<string, string> = {
+    action: "add",
+    service: params.service,
+  };
   if (params.link) form.link = params.link;
   if (params.comments) form.comments = params.comments;
-  else if (params.quantity !== undefined) form.quantity = String(params.quantity);
+  else if (params.quantity !== undefined)
+    form.quantity = String(params.quantity);
   if (params.username) form.username = params.username;
   if (params.extra) {
     for (const [k, v] of Object.entries(params.extra)) if (v) form[k] = v;
@@ -139,7 +154,11 @@ export async function smmturkStatusFor(
   key: string,
   orders: string[],
 ): Promise<SmmturkStatusResult> {
-  const json = await postForm({ action: "status", orders: orders.join(",") }, endpoint, key);
+  const json = await postForm(
+    { action: "status", orders: orders.join(",") },
+    endpoint,
+    key,
+  );
   return json as SmmturkStatusResult;
 }
 
@@ -149,8 +168,15 @@ export async function smmturkRefillStatusFor(
   key: string,
   refillId: string,
 ): Promise<{ status?: string; raw?: string }> {
-  const json = await postForm({ action: "refill_status", refill: refillId }, endpoint, key);
-  return { status: typeof json?.status === "string" ? json.status : undefined, raw: JSON.stringify(json) };
+  const json = await postForm(
+    { action: "refill_status", refill: refillId },
+    endpoint,
+    key,
+  );
+  return {
+    status: typeof json?.status === "string" ? json.status : undefined,
+    raw: JSON.stringify(json),
+  };
 }
 
 export async function smmturkStatus(
@@ -248,12 +274,16 @@ export async function withConcurrency<T>(
       await new Promise((r) => setTimeout(r, REQUEST_DELAY_MS));
     }
   };
-  for (let i = 0; i < Math.min(concurrency, items.length); i++) runners.push(next());
+  for (let i = 0; i < Math.min(concurrency, items.length); i++)
+    runners.push(next());
   await Promise.all(runners);
 }
 
 /** Exponential backoff sleep helper. */
-export function backoffSleep(attempt: number, baseMs = 60 * 60 * 1000): Promise<void> {
+export function backoffSleep(
+  attempt: number,
+  baseMs = 60 * 60 * 1000,
+): Promise<void> {
   const ms = Math.min(baseMs * Math.pow(2, attempt), 4 * 60 * 60 * 1000);
   return new Promise((r) => setTimeout(r, ms));
 }

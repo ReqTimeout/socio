@@ -36,6 +36,49 @@ export async function runStatusPolling(): Promise<void> {
   // Auto-error: order tanpa provider_order_id tidak bisa di-track
   const untracked = due.filter((o) => !o.providerOrderId || o.providerOrderId === "0");
   for (const o of untracked) {
+    // Pemulihan pasca-provider (insiden 14 Des 2026): provider sudah menerima
+    // order tetapi update provider_order_id gagal. Jangan auto-Error/refund
+    // order yang nyatanya hidup di provider.
+    const orderLog = String(o.apiOrderLog ?? "");
+    const recovered = orderLog.match(/PROVIDER_ORDER_ID:([A-Za-z0-9_-]{1,64})/);
+    if (recovered) {
+      await db
+        .update(orders)
+        .set({
+          providerOrderId: recovered[1],
+          nextPollAt: new Date(Date.now() + 60 * 1000),
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, o.id));
+      continue;
+    }
+    // Respons provider ambigu (timeout/non-JSON): status tidak diketahui, bisa
+    // jadi order sudah dibuat. Jangan refund; reschedule + alert admin sekali.
+    if (orderLog.includes("PROVIDER_AMBIGUOUS")) {
+      const alreadyAlerted = orderLog.includes("ALERTED");
+      await db
+        .update(orders)
+        .set({
+          apiOrderLog: alreadyAlerted ? orderLog : `${orderLog} ALERTED`.slice(0, 4000),
+          nextPollAt: new Date(Date.now() + 30 * 60 * 1000),
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, o.id));
+      if (!alreadyAlerted) {
+        try {
+          await notifyAdmins({
+            subject: `[Order Ambigu] #${o.id} perlu rekonsiliasi provider`,
+            body: `Order #${o.id} (oid ${o.oid}, provider ${o.providerId}) mendapat respons ambigu dari provider (timeout/non-JSON). Order TIDAK di-refund otomatis karena mungkin sudah dibuat di provider. Cek panel provider dan cocokkan sebelum menandai Error.`,
+            ctaText: "Lihat order",
+            ctaUrl: `/admin/orders?order=${o.id}`,
+            templateName: "admin-alert",
+          });
+        } catch {
+          /* best-effort */
+        }
+      }
+      continue;
+    }
     // F12: cancel yang tak terlacak di provider → langsung Canceled (tidak ada
     // apa-apa di provider untuk dibatalkan). Cron auto-refund yang membayar.
     if (isCancelPending(o.status)) {

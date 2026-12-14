@@ -27,6 +27,13 @@ import {
 } from "@socio/core/catalog";
 import { serviceIsOrderable } from "@socio/core/order-guard";
 import { smmturkAddFor } from "@socio/core/smmturk";
+import {
+  newOrderOid,
+  refundOrderIntent,
+  markProviderAmbiguous,
+  settleOrderProviderId,
+  isExplicitProviderRejection,
+} from "$lib/server/order-intent";
 import { decryptSecret } from "$lib/server/crypto";
 import { getPricingRules } from "$lib/server/pricing";
 import { isProviderAllowedForCategory } from "$lib/server/active-provider";
@@ -235,7 +242,7 @@ async function sendToProvider(
     username: string;
     extra: Record<string, string>;
   },
-): Promise<{ providerOrderId: string } | { error: string }> {
+): Promise<{ providerOrderId: string } | { error: string; rejected: boolean }> {
   if (svc.providerId === 1) return { providerOrderId: "0" }; // MANUAL
 
   const [p] = await db.select().from(provider).where(eq(provider.id, svc.providerId)).limit(1);
@@ -264,10 +271,14 @@ async function sendToProvider(
     if (Object.keys(extra).length > 0) params.extra = extra;
 
     const result = await smmturkAddFor(p.apiUrlOrder, key, params);
-    if (result.error) return { error: result.error };
+    // `smmturkAddFor` menelan error jaringan/timeout menjadi `{error}`. Hanya
+    // "Provider error:"/JSON tanpa `order` yang pasti ditolak; timeout/non-JSON
+    // = AMBIGU (order mungkin sudah tercipta di provider).
+    if (result.error)
+      return { error: result.error, rejected: isExplicitProviderRejection(result.error) };
     return { providerOrderId: result.order ?? "0" };
   } catch (e: any) {
-    return { error: e?.message ?? String(e) };
+    return { error: e?.message ?? String(e), rejected: false };
   }
 }
 
@@ -455,82 +466,61 @@ export const actions: Actions = {
       }
     }
 
-    // Kirim order ke provider + tulis order row + log — SEMUA dalam try/catch.
-    // Alasan: saldo user SUDAH ter-deduct di atas. Throw tak terduga di sini
-    // (DB hiccup, insert gagal, dsb) WAJIB refund, kalau tidak user kehilangan
-    // uang + dapat halaman 500. Redirect sukses tetap di luar try.
-    let providerOrderId = "0";
-    let oid = "";
+    // ⚠️ URUTAN PENTING (insiden 14 Des 2026): tulis order intent + ledger
+    // SEBELUM provider dipanggil. Versi lama memanggil provider dulu lalu
+    // insert DB; kalau insert gagal (komen emoji vs utf8mb3), user di-refund
+    // tetapi order tetap hidup & ditagih di provider (modal owner bocor).
+    const oid = newOrderOid();
     try {
-      // Kirim order ke provider (per-provider key + URL, B5 payload dinamis per tipe)
-      const sent = await sendToProvider(
-        {
+      await db.transaction(async (tx) => {
+        await tx.insert(orders).values({
+          userId,
+          oid,
+          sid: String(s.providerServiceId),
+          providerOrderId: "0",
+          user: link || (username ? `@${username.replace(/^@/, "")}` : ""),
+          serviceName: s.serviceName,
+          serviceId: s.id,
+          data: link || (username ? `@${username.replace(/^@/, "")}` : ""),
+          komen: isCustomComments ? komen : "",
+          quantity: finalQty,
+          remains: finalQty,
+          startCount: 0,
+          price: payable,
+          // Profit riil = dibayar (pasca-kupon) − modal provider untuk qty ini.
+          // Katalog menyimpan modal murni di price_api (lihat service-sync), dan
+          // `modalAmountFor` menyesuaikan semantik rate per type (per-1000 / per-pack).
+          profit: Math.round(payable - modalAmountFor(s.type, Number(s.priceApi), finalQty)),
+          status: "Pending",
+          date: new Date().toISOString().slice(0, 10),
+          time: new Date().toISOString().slice(11, 19),
+          createdAt: new Date(),
+          updatedAt: new Date(),
           providerId: s.providerId,
-          providerServiceId: s.providerServiceId,
-          type: s.type,
-          isRefill: s.isRefill,
-        },
-        { link, quantity: finalQty, komen, username, extra },
-      );
-      if ("error" in sent) {
-        throw new Error(`PROVIDER: ${sent.error}`);
-      }
-      providerOrderId = sent.providerOrderId;
-
-      oid = `SOC-${Date.now()}`;
-      await db.insert(orders).values({
-        userId,
-        oid,
-        sid: String(s.providerServiceId),
-        providerOrderId,
-        user: link || (username ? `@${username.replace(/^@/, "")}` : ""),
-        serviceName: s.serviceName,
-        serviceId: s.id,
-        data: link || (username ? `@${username.replace(/^@/, "")}` : ""),
-        komen: isCustomComments ? komen : "",
-        quantity: finalQty,
-        remains: finalQty,
-        startCount: 0,
-        price: payable,
-        // Profit riil = dibayar (pasca-kupon) − modal provider untuk qty ini.
-        // Katalog menyimpan modal murni di price_api (lihat service-sync), dan
-        // `modalAmountFor` menyesuaikan semantik rate per type (per-1000 / per-pack).
-        profit: Math.round(payable - modalAmountFor(s.type, Number(s.priceApi), finalQty)),
-        status: "Pending",
-        date: new Date().toISOString().slice(0, 10),
-        time: new Date().toISOString().slice(11, 19),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        providerId: s.providerId,
-        isApi: 0,
-        isRefund: 0,
-        couponCode: applyCode,
-        discount,
-        nextPollAt: new Date(Date.now() + 60_000),
+          isApi: 0,
+          isRefund: 0,
+          couponCode: applyCode,
+          discount,
+          // Beri waktu 30 menit sebelum cron menyentuh order tanpa provider ID.
+          nextPollAt: new Date(Date.now() + 30 * 60_000),
+        });
+        // Saldo sudah dideduct atomik di awal. NOTE di-sanitize ke ASCII:
+        // balance_logs.note = utf8mb3 di TiDB, nama layanan ber-emoji bisa
+        // menggagalkan insert ledger.
+        await tx.insert(balanceLogs).values({
+          userId,
+          type: "order",
+          amount: -payable,
+          note: asciiSafe(
+            applyCode
+              ? `Pesan ${s.serviceName} (${oid}) — kupon ${applyCode}`
+              : `Pesan ${s.serviceName} (${oid})`,
+          ),
+          createdAt: new Date(),
+        });
       });
-
-      // Saldo sudah dideduct atomik di awal (sebelum kontak provider).
-      // NOTE di-sanitize ke ASCII: balance_logs.note = utf8mb3 (3-byte) di TiDB,
-      // nama layanan ber-emoji (🇮🇩) bikin insert gagal → order bocor (live tapi ke-refund).
-      await db.insert(balanceLogs).values({
-        userId,
-        type: "order",
-        amount: -payable,
-        note: asciiSafe(
-          applyCode
-            ? `Pesan ${s.serviceName} (${oid}) — kupon ${applyCode}`
-            : `Pesan ${s.serviceName} (${oid})`,
-        ),
-        createdAt: new Date(),
-      });
-
-      if (saveLink) {
-        await db
-          .insert(savedLinks)
-          .values({ userId, label: s.serviceName.slice(0, 100), link, serviceId: s.id });
-      }
     } catch (e: any) {
-      // Refund best-effort atas deduct di awal (jangan sampai uang hilang).
+      // Gagal SEBELUM provider → aman refund penuh + lepas kupon.
       try {
         await db
           .update(users)
@@ -546,16 +536,89 @@ export const actions: Actions = {
           /* release best-effort */
         }
       }
-      const msg = String(e?.message ?? e);
-      if (msg.startsWith("PROVIDER:")) {
+      console.error(
+        "[order] intent insert failed BEFORE provider (refunded):",
+        String(e?.message ?? e),
+      );
+      return fail(500, {
+        error: "Gagal menyimpan order. Saldo dikembalikan — coba lagi.",
+      });
+    }
+
+    // Kirim ke provider SETELAH order lokal tersimpan.
+    let sent: Awaited<ReturnType<typeof sendToProvider>>;
+    try {
+      sent = await sendToProvider(
+        {
+          providerId: s.providerId,
+          providerServiceId: s.providerServiceId,
+          type: s.type,
+          isRefill: s.isRefill,
+        },
+        { link, quantity: finalQty, komen, username, extra },
+      );
+    } catch (e: any) {
+      // Throw di sini hanya dari langkah SEBELUM request provider (DB/decrypt).
+      await refundOrderIntent({
+        oid,
+        userId,
+        amount: payable,
+        reason: `Refund otomatis - gagal menyiapkan order ${oid}`,
+      });
+      if (couponId !== undefined) {
+        try {
+          await releaseCoupon(couponId);
+        } catch {
+          /* release best-effort */
+        }
+      }
+      console.error("[order] prepare provider failed (refunded):", String(e?.message ?? e));
+      return fail(502, {
+        error: "Gagal memproses order. Saldo dikembalikan — coba lagi.",
+      });
+    }
+
+    if ("error" in sent) {
+      if (sent.rejected) {
+        // Provider menjawab "error" → order PASTI tidak dibuat → refund.
+        await refundOrderIntent({
+          oid,
+          userId,
+          amount: payable,
+          reason: `Refund otomatis - order ${oid} ditolak provider`,
+        });
+        if (couponId !== undefined) {
+          try {
+            await releaseCoupon(couponId);
+          } catch {
+            /* release best-effort */
+          }
+        }
         return fail(502, {
-          error: `Gagal mengirim order ke provider: ${msg.slice(9)}. Saldo dikembalikan.`,
+          error: `Gagal mengirim order ke provider: ${sent.error}. Saldo dikembalikan.`,
         });
       }
-      console.error("[order] unexpected failure (refunded):", msg);
-      return fail(500, {
-        error: "Terjadi kesalahan saat memproses order. Saldo dikembalikan — coba lagi.",
+      // Timeout/non-JSON/jaringan: provider MUNGKIN sudah membuat order.
+      // Jangan refund dan jangan biarkan cron auto-Error; tandai ambigu.
+      await markProviderAmbiguous(oid, sent.error);
+      console.error("[order] provider AMBIGU (tidak refund):", sent.error);
+      return fail(502, {
+        error:
+          "Order sedang diverifikasi provider. Jangan ulangi pesanan ini — cek halaman Pesanan beberapa menit lagi.",
       });
+    }
+
+    await settleOrderProviderId(oid, sent.providerOrderId);
+
+    // Simpan link favorit best-effort — jangan gagalkan order yang sudah jalan.
+    if (saveLink) {
+      try {
+        await db
+          .insert(savedLinks)
+          .values({ userId, label: s.serviceName.slice(0, 100), link, serviceId: s.id });
+      } catch (e) {
+        console.error("[order] saveLink gagal (order tetap jalan):", e);
+      }
     }
 
     throw redirect(303, "/pesanan");

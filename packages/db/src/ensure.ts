@@ -20,9 +20,17 @@ async function tryExec(stmt: ReturnType<typeof sql>) {
   } catch (e) {
     // Drizzle wraps MySQL errors in DrizzleQueryError → kode asli ada di e.cause.code.
     const code =
-      (e as { code?: string })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
+      (e as { code?: string })?.code ??
+      (e as { cause?: { code?: string } })?.cause?.code;
     // 1060 dup column, 1061 dup key, 1826 dup FK, 1091 can't drop
-    if (code && ["ER_DUP_FIELDNAME", "ER_DUP_KEYNAME", "ER_CANT_DROP_FIELD_OR_KEY"].includes(code))
+    if (
+      code &&
+      [
+        "ER_DUP_FIELDNAME",
+        "ER_DUP_KEYNAME",
+        "ER_CANT_DROP_FIELD_OR_KEY",
+      ].includes(code)
+    )
       return;
     throw e;
   }
@@ -50,7 +58,8 @@ async function columnInfo(table: string, column: string) {
         FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${table} AND COLUMN_NAME = ${column}`,
   );
-  return rows[0] as { ct?: string; len?: number | null; nullable?: string } | undefined;
+  return rows[0] as
+    { ct?: string; len?: number | null; nullable?: string } | undefined;
 }
 
 /** ADD COLUMN hanya kalau kolom belum ada (tryExec tetap menjaga race). */
@@ -85,22 +94,77 @@ async function tableEngine(table: string): Promise<string | undefined> {
  */
 async function ensureTableUtf8mb4(table: string, probeColumn: string) {
   try {
-    const res: any = await db.execute(
-      sql`SELECT CHARACTER_SET_NAME cs FROM information_schema.COLUMNS
-          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${table} AND COLUMN_NAME = ${probeColumn}`,
+    // Periksa SEMUA kolom teks, bukan hanya probeColumn. Insiden 14 Des 2026:
+    // orders.service_name sudah utf8mb4 (diperbaiki manual), tetapi komen/data/
+    // user masih utf8mb3 → guard probe lama menganggap tabel "sudah aman" dan
+    // melewatkan kolom yang justru gagal insert komentar beremoji.
+    const rows = await metaRows(
+      sql`SELECT COLUMN_NAME col, CHARACTER_SET_NAME cs FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${table}
+            AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4'
+          ORDER BY ORDINAL_POSITION LIMIT 1`,
     );
-    const rows = Array.isArray(res?.[0]) ? res[0] : Array.isArray(res) ? res : [];
-    const cs = (rows[0] as { cs?: string } | undefined)?.cs;
-    if (!cs || cs === "utf8mb4") return; // kolom tak ada / sudah utf8mb4
+    const first = rows[0] as { col?: string; cs?: string } | undefined;
+    if (!first?.cs) return; // tak ada kolom teks non-utf8mb4
     await db.execute(
       sql.raw(
         `ALTER TABLE \`${table}\` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
       ),
     );
-    console.log(`[ensure] ${table}: charset ${probeColumn} ${cs} → utf8mb4`);
+    console.log(
+      `[ensure] ${table}: ${first.col} ${first.cs} → utf8mb4 (probe ${probeColumn})`,
+    );
   } catch (e) {
     console.error(
       `[ensure] convert ${table} → utf8mb4 gagal:`,
+      (e as { message?: string })?.message ?? e,
+    );
+  }
+}
+
+/**
+ * orders: perbaiki kolom teks mentah user (komen/data/user) tanpa CONVERT TO.
+ * ALTER tabel penuh bisa gagal karena baris legacy ber-`date` '0000-00-00'
+ * (lihat insiden 14 Des 2026). MODIFY kolom teks saja tidak menyentuh date.
+ */
+async function ensureOrdersUtf8mb4() {
+  try {
+    const textCols = new Set([
+      "user",
+      "data",
+      "komen",
+      "api_order_log",
+      "api_status_log",
+      "manual_notes",
+    ]);
+    const nullable = new Set([
+      "api_order_log",
+      "api_status_log",
+      "manual_notes",
+    ]);
+    // Bangun daftar MODIFY hanya dari kolom yang ADA + masih non-utf8mb4.
+    // ALTER multipart gagal total kalau env lama belum punya salah satu kolom.
+    const rows = await metaRows(
+      sql`SELECT COLUMN_NAME col FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders'
+            AND COLUMN_NAME IN ('user','data','komen','api_order_log','api_status_log','manual_notes')
+            AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4'`,
+    );
+    const cols = rows
+      .map((r) => (r as { col?: string }).col ?? "")
+      .filter((c) => textCols.has(c));
+    if (cols.length === 0) return;
+    const clauses = cols.map(
+      (c) =>
+        `MODIFY \`${c}\` MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci ${nullable.has(c) ? "NULL" : "NOT NULL"}`,
+    );
+    await db.execute(
+      sql.raw(`ALTER TABLE orders\n      ${clauses.join(",\n      ")}`),
+    );
+    console.log(`[ensure] orders: kolom teks ${cols.join("/")} → utf8mb4`);
+  } catch (e) {
+    console.error(
+      "[ensure] convert orders text columns → utf8mb4 gagal:",
       (e as { message?: string })?.message ?? e,
     );
   }
@@ -518,10 +582,16 @@ export async function ensureAdminSchema() {
   // eksklusif tiap boot → convoy kalau ada query lama (insiden 17 Nov 2026).
   const svcName = await columnInfo("services", "service_name");
   if (!svcName || Number(svcName.len) < 1024 || svcName.nullable === "YES") {
-    await db.execute(sql`ALTER TABLE services MODIFY COLUMN service_name VARCHAR(1024) NOT NULL`);
+    await db.execute(
+      sql`ALTER TABLE services MODIFY COLUMN service_name VARCHAR(1024) NOT NULL`,
+    );
   }
   const svcNameRaw = await columnInfo("services", "service_name_raw");
-  if (!svcNameRaw || Number(svcNameRaw.len) < 1024 || svcNameRaw.nullable === "YES") {
+  if (
+    !svcNameRaw ||
+    Number(svcNameRaw.len) < 1024 ||
+    svcNameRaw.nullable === "YES"
+  ) {
     await db.execute(
       sql`ALTER TABLE services MODIFY COLUMN service_name_raw VARCHAR(1024) NOT NULL DEFAULT ''`,
     );
@@ -545,6 +615,10 @@ export async function ensureAdminSchema() {
   await ensureTableUtf8mb4("categories", "name_raw");
   await ensureTableUtf8mb4("services", "service_name_raw");
   await ensureTableUtf8mb4("news", "content");
+  // orders: komentar Custom Comments bisa berisi emoji 4-byte. Tanpa ini insert
+  // order gagal SETELAH provider menerima order → user di-refund tapi layanan
+  // tetap jalan (modal owner bocor). Lihat migrasi darurat 14 Des 2026.
+  await ensureOrdersUtf8mb4();
 
   // ── API publik /api/v1 (port socio.my — Socio Reseller API 14 action).
   // api_idempotency: klaim key idempotensi action `add` SEBELUM deduct/provider

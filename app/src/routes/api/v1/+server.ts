@@ -15,6 +15,12 @@ import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { smmturkAddFor, smmturkRefillFor } from "@socio/core/smmturk";
 import {
+  refundOrderIntent,
+  markProviderAmbiguous,
+  settleOrderProviderId,
+  isExplicitProviderRejection,
+} from "$lib/server/order-intent";
+import {
   baseForLevel,
   effectivePer1k,
   computePrice,
@@ -609,7 +615,6 @@ async function placeOrderAfterPricing(
     };
   }
 
-  let providerOrderId = "0";
   // .id: provider 1 = MANUAL (tidak dikirim ke API provider); SMMturk = 2.
   if (svc.providerId !== 1) {
     const key = decryptSecret(p.apiKey);
@@ -621,6 +626,62 @@ async function placeOrderAfterPricing(
         error: "Provider not configured",
       };
     }
+  }
+
+  const now = new Date();
+  const oid = newOid();
+  // Profit riil = dibayar − modal provider (katalog menyimpan modal murni di
+  // price_api; modalAmountFor mengikuti semantik rate per tipe: per-1000 / per-pack).
+  const profit = Math.round(totalPrice - modalAmountFor(svc.type, Number(svc.priceApi) || 0, qty));
+
+  // ⚠️ Simpan order intent + ledger SEBELUM provider dipanggil. Ini menutup
+  // celah lama: insert gagal setelah provider place → user refund tapi order
+  // tetap hidup di provider (modal owner bocor).
+  try {
+    await db.transaction(async (tx) => {
+      await tx.insert(orders).values({
+        userId: user.id,
+        oid,
+        sid: String(svc.providerServiceId),
+        providerOrderId: "0",
+        user: link,
+        serviceName: svc.serviceName,
+        serviceId: svc.id,
+        data: link,
+        komen: comments,
+        quantity: qty,
+        price: totalPrice,
+        profit,
+        status: "Pending",
+        date: now.toISOString().slice(0, 10).replace(/-/g, ""),
+        time: now.toTimeString().slice(0, 8),
+        createdAt: now,
+        updatedAt: now,
+        providerId: svc.providerId,
+        isApi: 1,
+        isRefund: 0,
+        nextPollAt: new Date(Date.now() + 30 * 60_000),
+      });
+      // type "ord" (varchar(5) legacy) + note asciiSafe — kolom note utf8mb3,
+      // nama layanan bisa mengandung emoji/karakter non-BMP.
+      await tx.insert(balanceLogs).values({
+        userId: user.id,
+        type: "ord",
+        amount: -totalPrice,
+        note: asciiSafe(`Order ${svc.serviceName} (${oid})`),
+        createdAt: now,
+      });
+    });
+  } catch (e) {
+    // Gagal SEBELUM provider → refund penuh, tidak ada order yatim.
+    await refundBalanceAtomic(user.id, totalPrice);
+    console.error("[api/v1] order intent insert failed BEFORE provider; refunded:", e);
+    const msg = "Order failed, please retry";
+    return { res: smmError(msg), oid: null, error: msg };
+  }
+
+  if (svc.providerId !== 1) {
+    const key = decryptSecret(p.apiKey);
     try {
       // Payload dinamis per tipe — sama pola aksi /pesan (orderFieldSpec).
       const provParams: Parameters<typeof smmturkAddFor>[2] = {
@@ -641,70 +702,41 @@ async function placeOrderAfterPricing(
       if (Object.keys(pickedExtra).length > 0) provParams.extra = pickedExtra;
       const result = await smmturkAddFor(p.apiUrlOrder, key, provParams);
       if (result.error) {
-        await refundBalanceAtomic(user.id, totalPrice);
-        console.error("[api/v1] provider add rejected:", result.error);
-        // Error generik ke klien — detail provider hanya di log server.
-        const msg = "Provider rejected the order";
-        return { res: smmError(msg), oid: null, error: msg };
+        if (isExplicitProviderRejection(result.error)) {
+          // Provider menjawab error → order PASTI tidak dibuat → refund penuh.
+          await refundOrderIntent({
+            oid,
+            userId: user.id,
+            amount: totalPrice,
+            reason: `Refund otomatis - order ${oid} ditolak provider`,
+          });
+          console.error("[api/v1] provider add rejected; refunded:", result.error);
+          // Error generik ke klien — detail provider hanya di log server.
+          const msg = "Provider rejected the order";
+          return { res: smmError(msg), oid: null, error: msg };
+        }
+        // Timeout/non-JSON/jaringan → order mungkin sudah dibuat. Jangan refund;
+        // balas sukses dengan oid agar klien TIDAK retry (hindari dobel order).
+        await markProviderAmbiguous(oid, result.error);
+        console.error("[api/v1] provider add AMBIGU (no refund):", result.error);
+        return {
+          res: json({ order: oid, status: "Pending" }),
+          oid,
+          error: null,
+        };
       }
-      providerOrderId = result.order ?? "0";
+      await settleOrderProviderId(oid, result.order ?? "0");
     } catch (e) {
-      await refundBalanceAtomic(user.id, totalPrice);
-      console.error("[api/v1] provider add error:", e);
-      const msg = "Provider error, try again later";
-      return { res: smmError(msg), oid: null, error: msg };
+      // Pertahanan terakhir: anggap ambigu, jangan refund, jangan retry klien.
+      const msg = String((e as any)?.message ?? e);
+      await markProviderAmbiguous(oid, msg);
+      console.error("[api/v1] provider add unexpected AMBIGU (no refund):", e);
+      return {
+        res: json({ order: oid, status: "Pending" }),
+        oid,
+        error: null,
+      };
     }
-  }
-
-  const now = new Date();
-  const oid = newOid();
-  // Profit riil = dibayar − modal provider (katalog menyimpan modal murni di
-  // price_api; modalAmountFor mengikuti semantik rate per tipe: per-1000 / per-pack).
-  const profit = Math.round(totalPrice - modalAmountFor(svc.type, Number(svc.priceApi) || 0, qty));
-  try {
-    await db.insert(orders).values({
-      userId: user.id,
-      oid,
-      sid: String(svc.providerServiceId),
-      providerOrderId,
-      user: link,
-      serviceName: svc.serviceName,
-      serviceId: svc.id,
-      data: link,
-      komen: comments,
-      quantity: qty,
-      price: totalPrice,
-      profit,
-      status: "Pending",
-      date: now.toISOString().slice(0, 10).replace(/-/g, ""),
-      time: now.toTimeString().slice(0, 8),
-      createdAt: now,
-      updatedAt: now,
-      providerId: svc.providerId,
-      isApi: 1,
-      nextPollAt: new Date(Date.now() + 60_000),
-    });
-    // type "ord" (varchar(5) legacy) + note asciiSafe — kolom note utf8mb3,
-    // nama layanan bisa mengandung emoji/karakter non-BMP.
-    await db.insert(balanceLogs).values({
-      userId: user.id,
-      type: "ord",
-      amount: -totalPrice,
-      note: asciiSafe(`Order ${svc.serviceName} (${oid})`),
-      createdAt: now,
-    });
-  } catch (e) {
-    // Susulan 50: provider sudah place + saldo sudah deduct, tapi insert order gagal
-    // → refund supaya user tidak kehilangan uang tanpa order. Log providerOrderId
-    // untuk rekonsiliasi admin (order yatim di provider).
-    await refundBalanceAtomic(user.id, totalPrice);
-    console.error(
-      "[api/v1] order insert failed after provider place; refunded. providerOrderId=",
-      providerOrderId,
-      e,
-    );
-    const msg = "Order failed, please retry";
-    return { res: smmError(msg), oid: null, error: msg };
   }
 
   // SMMturk: {order: id}. oid socio dipakai sebagai order id untuk status/refill/cancel.
