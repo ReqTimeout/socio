@@ -866,13 +866,26 @@
             {detail.link}
           </span>
         </div>
-        {#if detail.manualNotes}
+        {#if detail.usernameInput}
           <div
             class="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-ink-50/50"
           >
             <span class="flex items-center gap-1.5 text-ink-500">
               <Icon name="user" size={12} stroke={2.5} />
-              Username / Catatan
+              Username / sumber
+            </span>
+            <span class="max-w-[60%] break-all text-right text-xs font-medium text-ink-700">
+              {detail.usernameInput}
+            </span>
+          </div>
+        {/if}
+        {#if detail.manualNotes}
+          <div
+            class="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-ink-50/50"
+          >
+            <span class="flex items-center gap-1.5 text-ink-500">
+              <Icon name="edit" size={12} stroke={2.5} />
+              Catatan
             </span>
             <span class="max-w-[60%] break-all text-right text-xs font-medium text-ink-700">
               {detail.manualNotes}

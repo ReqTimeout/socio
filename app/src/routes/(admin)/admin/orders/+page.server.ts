@@ -74,6 +74,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         // F1: di-fold setelah query via ledgerRefundProofs — tanpa REGEXP per
         // baris. Lihat lib/server/refund.ts.
         komen: orders.komen,
+        usernameInput: orders.usernameInput,
         manualNotes: orders.manualNotes,
         apiOrderLog: orders.apiOrderLog,
         apiStatusLog: orders.apiStatusLog,

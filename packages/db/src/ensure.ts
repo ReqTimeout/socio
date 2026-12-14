@@ -266,6 +266,13 @@ export async function ensureAdminSchema() {
     "poll_priority",
     "ALTER TABLE orders ADD COLUMN poll_priority INT NOT NULL DEFAULT 5",
   );
+  // F6 — username input (pemilik komen / sumber / channel langganan).
+  // Nullable: order lama tiada nilai. Idempoten via addColumn.
+  await addColumn(
+    "orders",
+    "username_input",
+    "ALTER TABLE orders ADD COLUMN username_input TEXT NULL",
+  );
   // Provider balance column (used by sync)
   await addColumn(
     "provider",

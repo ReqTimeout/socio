@@ -33,7 +33,7 @@ dan preview client supaya tidak ada lagi paritas yang berbeda.
 | F3  | P0       | Fixed  | Custom Comments Package ditagih 1 pack, bukan `lineCount × pack`.                                                                    |
 | F4  | P1       | Fixed  | Web menolak provider tanpa key/decrypt gagal (`rejected: true`) dan refund, paritas API; tidak ada lagi `providerOrderId="0"` palsu. |
 | F5  | P1       | Fixed  | Validasi link/username/komentar dipindah ke server web + API.                                                                        |
-| F6  | P1       | Fixed  | Username tipe link+username disimpan di `orders.manualNotes`; admin order detail menampilkan “Username / Catatan”.                   |
+| F6  | P1       | Fixed  | Username tipe yang membutuhkan disimpan di `orders.username_input`; admin order detail menampilkan “Username / sumber”.              |
 | F7  | P1       | Fixed  | Request token `servicesReqSeq` mencegah respons kategori lama menimpa kategori baru.                                                 |
 | F8  | P1       | Fixed  | Normalisasi CRLF/trim/baris kosong konsisten di client, web, API.                                                                    |
 | F9  | P1       | Fixed  | `qtyOutOfRange`, step indicator, dan submit memakai qty efektif; stepper hanya tampil saat `hasQuantity`.                            |
@@ -50,8 +50,9 @@ dan preview client supaya tidak ada lagi paritas yang berbeda.
   API untuk platform lain tidak pecah.
 - Komentar dinormalisasi lebih dulu, lalu divalidasi dan dihitung. Dengan
   begitu server, client, dan provider menerima isi yang sama.
-- Username tunggal disimpan di `manualNotes` karena `data`/`user` sudah dipakai
-  link target; admin butuh keduanya untuk audit/CS.
+- Username tunggal disimpan di kolom terpisah `orders.username_input` (bukan
+  `manualNotes`), karena `data`/`user` sudah dipakai link target dan
+  `manualNotes` khusus catatan admin. Paritas dengan socio.my.
 - Hard cap komentar 200.000 karakter / 10.000 baris bersifat defensif; data
   produksi untuk distribusi `min/max` tidak tersedia saat implementasi (DB
   lokal mati), jadi batas dibuat longgar namun tetap membatasi payload.
@@ -72,6 +73,18 @@ dan preview client supaya tidak ada lagi paritas yang berbeda.
 - Live: `app.socio.id` root 303, `/api/v1` 200; container
   `nqsjafrei6k8dkup1pxkcuwf-20261214T060104` memuat chunk `order-input`.
 - Token deploy sementara sudah dihapus (sisa 0).
+
+## Susulan 3 — Username input di admin (2026-12-14)
+
+- `orders.username_input` (TEXT NULL) ditambah di schema + `ensureAdminSchema()`
+  idempoten + `scripts/db/migration-pre-deploy.sql`.
+- Web `/pesan` dan API `/api/v1`: `usernameInput = spec.needsUsername ? username
+: null`; `user/data` = link bila tipe butuh link, jika tidak username
+  (Subscriptions). Username tidak lagi ditulis ke `manualNotes`.
+- Admin order detail: baris **“Username / sumber”** dari `usernameInput`, dan
+  baris **“Catatan”** tetap untuk `manualNotes`.
+- Verifikasi: `app check` 0 error, `app build` OK, core tests lulus. Tiada test
+  order.
 
 ## Belum dilakukan
 

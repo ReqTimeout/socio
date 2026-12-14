@@ -499,6 +499,8 @@ export const actions: Actions = {
     // insert DB; kalau insert gagal (komen emoji vs utf8mb3), user di-refund
     // tetapi order tetap hidup & ditagih di provider (modal owner bocor).
     const oid = newOrderOid();
+    const orderTarget = spec.needsLink ? link : normalizeOrderUsername(username);
+    const usernameInput = spec.needsUsername ? normalizeOrderUsername(username) : null;
     try {
       await db.transaction(async (tx) => {
         await tx.insert(orders).values({
@@ -506,11 +508,12 @@ export const actions: Actions = {
           oid,
           sid: String(s.providerServiceId),
           providerOrderId: "0",
-          user: link || (username ? `@${username.replace(/^@/, "")}` : ""),
+          user: orderTarget,
           serviceName: s.serviceName,
           serviceId: s.id,
-          data: link || (username ? `@${username.replace(/^@/, "")}` : ""),
+          data: orderTarget,
           komen: isCustomComments ? komen : "",
+          usernameInput,
           quantity: finalQty,
           remains: finalQty,
           startCount: 0,
@@ -529,12 +532,6 @@ export const actions: Actions = {
           isRefund: 0,
           couponCode: applyCode,
           discount,
-          // Tipe yang butuh link + username: simpan username agar admin/CS bisa
-          // audit (tidak cukup jika hanya link di `data`/`user`).
-          manualNotes:
-            spec.needsLink && spec.needsUsername
-              ? `Username: @${normalizeOrderUsername(username)}`
-              : null,
           // Beri waktu 30 menit sebelum cron menyentuh order tanpa provider ID.
           nextPollAt: new Date(Date.now() + 30 * 60_000),
         });

@@ -27,6 +27,10 @@ export const orders = mysqlTable(
     serviceId: double("service_id").notNull().default(0),
     data: text("data").notNull(),
     komen: text("komen").notNull(),
+    // F6 — username pemilik komen/sumber untuk tipe yang memerlukannya
+    // (Comment Likes, Mentions User Followers, Subscriptions). Nullable: order
+    // lama tiada nilai; kolom ditambah idempoten oleh db/ensure.ts.
+    usernameInput: text("username_input"),
     quantity: int("quantity").notNull().default(0),
     remains: int("remains").notNull().default(0),
     startCount: int("start_count").notNull().default(0),

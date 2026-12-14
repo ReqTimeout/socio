@@ -93,3 +93,9 @@ SET SESSION sql_mode='ALLOW_INVALID_DATES';
 SET @hasuser = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders' AND COLUMN_NAME='user' AND DATA_TYPE='text');
 SET @sqluser = IF(@hasuser=0, 'ALTER TABLE orders MODIFY COLUMN user TEXT NOT NULL', 'SELECT 1');
 PREPARE stmtuser FROM @sqluser; EXECUTE stmtuser; DEALLOCATE PREPARE stmtuser;
+
+-- 8) orders.username_input (F6 — audit username sumber: Comment Likes /
+-- Mentions User Followers / Subscriptions). Idempoten.
+SET @hasuname = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='orders' AND COLUMN_NAME='username_input');
+SET @sqluname = IF(@hasuname=0, 'ALTER TABLE orders ADD COLUMN username_input TEXT NULL', 'SELECT 1');
+PREPARE stmtuname FROM @sqluname; EXECUTE stmtuname; DEALLOCATE PREPARE stmtuname;

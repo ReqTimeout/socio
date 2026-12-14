@@ -653,6 +653,11 @@ async function placeOrderAfterPricing(
   // Profit riil = dibayar − modal provider (katalog menyimpan modal murni di
   // price_api; modalAmountFor mengikuti semantik rate per tipe: per-1000 / per-pack).
   const profit = Math.round(totalPrice - modalAmountFor(svc.type, Number(svc.priceApi) || 0, qty));
+  // F6 — target yang benar untuk tipe tanpa link (Subscriptions) dan username
+  // sumber untuk tipe yang memerlukannya (Comment Likes / Mentions User
+  // Followers / Subscriptions). Paritas web + socio.my.
+  const orderTarget = spec.needsLink ? link : normalizeOrderUsername(username);
+  const usernameInput = spec.needsUsername ? normalizeOrderUsername(username) : null;
 
   // ⚠️ Simpan order intent + ledger SEBELUM provider dipanggil. Ini menutup
   // celah lama: insert gagal setelah provider place → user refund tapi order
@@ -664,11 +669,12 @@ async function placeOrderAfterPricing(
         oid,
         sid: String(svc.providerServiceId),
         providerOrderId: "0",
-        user: link || (username ? `@${normalizeOrderUsername(username)}` : ""),
+        user: orderTarget,
         serviceName: svc.serviceName,
         serviceId: svc.id,
-        data: link || (username ? `@${normalizeOrderUsername(username)}` : ""),
+        data: orderTarget,
         komen: comments,
+        usernameInput,
         quantity: qty,
         price: totalPrice,
         profit,
@@ -680,11 +686,6 @@ async function placeOrderAfterPricing(
         providerId: svc.providerId,
         isApi: 1,
         isRefund: 0,
-        // Tipe link + username: simpan username untuk audit/CS (data/user = link).
-        manualNotes:
-          spec.needsLink && spec.needsUsername
-            ? `Username: @${normalizeOrderUsername(username)}`
-            : null,
         nextPollAt: new Date(Date.now() + 30 * 60_000),
       });
       // type "ord" (varchar(5) legacy) + note asciiSafe — kolom note utf8mb3,
