@@ -6,6 +6,8 @@ export interface SmmturkService {
   service: string;
   name: string;
   category: string;
+  /** Ada di respons provider (dipakai service-sync untuk routing tipe layanan). */
+  type?: string;
   rate: string;
   min: string;
   max: string;

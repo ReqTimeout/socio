@@ -25,6 +25,15 @@ import {
   orderFieldSpec,
   type PlatformId,
 } from "@socio/core/catalog";
+import {
+  billableQuantityFor,
+  normalizeComments,
+  normalizeOrderUsername,
+  validateOrderComments,
+  validateOrderLink,
+  validateOrderUsername,
+  validateUsernameList,
+} from "@socio/core/order-input";
 import { serviceIsOrderable } from "@socio/core/order-guard";
 import { smmturkAddFor } from "@socio/core/smmturk";
 import {
@@ -218,13 +227,15 @@ export const load: PageServerLoad = async ({ url, locals }) => {
  * kalau 2 request order paralel — tidak ada read-then-write.
  */
 async function deductBalance(userId: number, amount: number): Promise<number> {
-  const res = await db
+  const res: any = await db
     .update(users)
     .set({ balance: sql`${users.balance} - ${amount}` })
     .where(sql`${users.id} = ${userId} AND ${users.balance} >= ${amount}`);
-  const rows: any = res;
-  if (Array.isArray(rows) && typeof rows[0]?.affectedRows === "number") return rows[0].affectedRows;
-  return Number(rows?.affectedRows ?? 1);
+  const header = Array.isArray(res) ? res[0] : res;
+  const affected =
+    header?.affectedRows ?? (Array.isArray(header) ? header[0]?.affectedRows : undefined);
+  // Fail-closed: bentuk respons tidak dikenali → anggap 0 (jangan lanjut tanpa potong saldo).
+  return typeof affected === "number" ? affected : 0;
 }
 
 /** Kirim order ke provider — payload dinamis per `services.type` (B5, lihat `orderFieldSpec`). */
@@ -233,6 +244,7 @@ async function sendToProvider(
     providerId: number;
     providerServiceId: number;
     type: string;
+    serviceName: string;
     isRefill: number;
   },
   fields: {
@@ -246,16 +258,20 @@ async function sendToProvider(
   if (svc.providerId === 1) return { providerOrderId: "0" }; // MANUAL
 
   const [p] = await db.select().from(provider).where(eq(provider.id, svc.providerId)).limit(1);
-  if (!p || !p.apiKey || p.name === "MANUAL") return { providerOrderId: "0" };
+  // Provider aktif yang tidak bisa dipakai HARUS ditolak + refund (paritas API
+  // v1). Versi lama menganggap "placed" dengan provider_order_id="0" → user
+  // tercharge tanpa order provider.
+  if (!p || p.name === "MANUAL") return { error: "Provider tidak tersedia.", rejected: true };
+  if (!p.apiKey) return { error: "Provider belum dikonfigurasi.", rejected: true };
 
   const key = decryptSecret(p.apiKey);
-  if (!key) return { providerOrderId: "0" };
+  if (!key) return { error: "Kredensial provider gagal dibaca.", rejected: true };
 
   try {
     // B5: bangun payload berdasar spesifikasi tipe (docs SMMturk) — tiap field
     // independen: link/quantity/comments/username + param tambahan per tipe
     // (usernames/hashtag/groups/answer_number/keywords/min/max/delay).
-    const spec = orderFieldSpec(svc.type);
+    const spec = orderFieldSpec(svc.type, svc.serviceName);
     const params: Parameters<typeof smmturkAddFor>[2] = {
       service: String(svc.providerServiceId),
     };
@@ -288,7 +304,7 @@ export const actions: Actions = {
     const serviceId = Number(form.get("serviceId"));
     const link = String(form.get("link") ?? "").trim();
     const quantity = Number(form.get("quantity")) || 0;
-    const komen = String(form.get("komen") ?? "").trim();
+    const komen = normalizeComments(String(form.get("komen") ?? ""));
     const username = String(form.get("username") ?? "").trim();
     const saveLink = form.get("saveLink") === "on";
     // B5: param tambahan per tipe (docs SMMturk): usernames/hashtag/groups/
@@ -332,14 +348,17 @@ export const actions: Actions = {
     const isCustomComments = spec.isComments;
 
     // Link wajib kecuali tipe tanpa link (Subscriptions → username+min+max+delay).
-    if (spec.needsLink && !link) {
-      return fail(400, { error: "Link wajib diisi." });
+    if (spec.needsLink) {
+      const linkError = validateOrderLink(link);
+      if (linkError) return fail(400, { error: linkError });
     }
-    if (isCustomComments && !komen) {
-      return fail(400, { error: "Komentar wajib diisi untuk layanan Custom Comments." });
+    if (isCustomComments) {
+      const commentsError = validateOrderComments(komen);
+      if (commentsError) return fail(400, { error: commentsError });
     }
-    if (spec.needsUsername && !username) {
-      return fail(400, { error: "Username wajib diisi untuk layanan ini." });
+    if (spec.needsUsername) {
+      const usernameError = validateOrderUsername(username);
+      if (usernameError) return fail(400, { error: usernameError });
     }
     const EXTRA_LABELS: Record<string, string> = {
       keywords: "kata kunci",
@@ -356,13 +375,22 @@ export const actions: Actions = {
         return fail(400, { error: `${EXTRA_LABELS[p] ?? p} wajib diisi untuk layanan ini.` });
       }
     }
+    if (spec.params.includes("usernames")) {
+      const list = validateUsernameList(extra.usernames);
+      if (list.error) return fail(400, { error: list.error });
+      extra.usernames = list.usernames.join("\n");
+    }
 
-    // Qty tertagih: Custom Comments → jumlah baris komen; Subscriptions → max
-    // per post (field `max` form, divalidasi dalam range layanan); sisanya → stepper.
-    let finalQty: number;
-    if (isCustomComments) finalQty = komen.split("\n").filter(Boolean).length;
-    else if (s.type === "Subscriptions") finalQty = Number(extra.max) || 0;
-    else finalQty = quantity;
+    // Qty tertagih per tipe (single source of truth, paritas API + client):
+    // Package/Custom Comments Package → 1 pack; Custom Comments → baris komen;
+    // Mentions Custom List → jumlah username; Subscriptions → max per post;
+    // sisanya → stepper. Provider tidak menerima quantity untuk tipe no-quantity.
+    const finalQty = billableQuantityFor(s.type, s.serviceName, {
+      quantity,
+      comments: komen,
+      usernames: extra.usernames,
+      subscriptionMax: extra.max,
+    }).quantity;
 
     if (!finalQty || finalQty < s.min) {
       return fail(400, { error: `Jumlah minimal ${s.min}.` });
@@ -501,6 +529,12 @@ export const actions: Actions = {
           isRefund: 0,
           couponCode: applyCode,
           discount,
+          // Tipe yang butuh link + username: simpan username agar admin/CS bisa
+          // audit (tidak cukup jika hanya link di `data`/`user`).
+          manualNotes:
+            spec.needsLink && spec.needsUsername
+              ? `Username: @${normalizeOrderUsername(username)}`
+              : null,
           // Beri waktu 30 menit sebelum cron menyentuh order tanpa provider ID.
           nextPollAt: new Date(Date.now() + 30 * 60_000),
         });
@@ -553,6 +587,7 @@ export const actions: Actions = {
           providerId: s.providerId,
           providerServiceId: s.providerServiceId,
           type: s.type,
+          serviceName: s.serviceName,
           isRefill: s.isRefill,
         },
         { link, quantity: finalQty, komen, username, extra },

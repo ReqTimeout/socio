@@ -28,6 +28,15 @@ import {
   type UserLevel,
 } from "@socio/core/pricing";
 import { orderFieldSpec } from "@socio/core/catalog";
+import {
+  billableQuantityFor,
+  normalizeComments,
+  normalizeOrderUsername,
+  validateOrderComments,
+  validateOrderLink,
+  validateOrderUsername,
+  validateUsernameList,
+} from "@socio/core/order-input";
 import { getPricingRules } from "$lib/server/pricing";
 import { isProviderAllowedForCategory } from "$lib/server/active-provider";
 import { decryptSecret } from "$lib/server/crypto";
@@ -382,9 +391,9 @@ type PrepareResult = { ok: true; prep: PreparedOrder } | { ok: false; error: str
 /** Validasi + pricing paritas web (tanpa gerak uang). Dipakai add + bulk_add. */
 async function prepareOrder(user: ApiUser, form: Record<string, string>): Promise<PrepareResult> {
   const serviceId = Number(form["service"]);
-  const link = String(form["link"] ?? form["data"] ?? "");
+  const link = String(form["link"] ?? form["data"] ?? "").trim();
   const quantity = Number(form["quantity"] ?? 0);
-  const comments = String(form["comments"] ?? "");
+  const comments = normalizeComments(String(form["comments"] ?? ""));
   const username = String(form["username"] ?? "").trim();
   if (!serviceId) return { ok: false, error: "Missing service" };
 
@@ -403,10 +412,18 @@ async function prepareOrder(user: ApiUser, form: Record<string, string>): Promis
   }
 
   const spec = orderFieldSpec(svc.type, svc.serviceName);
-  if (spec.needsLink && !link) return { ok: false, error: "Missing link" };
-  if (spec.isComments && !comments) return { ok: false, error: "Missing comments" };
-  if (spec.needsUsername && !username)
-    return { ok: false, error: "Username is required for this service" };
+  if (spec.needsLink) {
+    const linkError = validateOrderLink(link);
+    if (linkError) return { ok: false, error: linkError };
+  }
+  if (spec.isComments) {
+    const commentsError = validateOrderComments(comments);
+    if (commentsError) return { ok: false, error: commentsError };
+  }
+  if (spec.needsUsername) {
+    const usernameError = validateOrderUsername(username);
+    if (usernameError) return { ok: false, error: usernameError };
+  }
 
   // Field tambahan per tipe (docs SMMturk) + opsional Subscriptions/Default.
   const extra: Record<string, string> = {
@@ -427,21 +444,24 @@ async function prepareOrder(user: ApiUser, form: Record<string, string>): Promis
   for (const p of spec.extra) {
     if (!extra[p]) return { ok: false, error: `Missing required parameter: ${p}` };
   }
-
-  // Kuantitas tertagih (paritas web): Custom Comments → baris; Subscriptions → max;
-  // sisanya → quantity (Package tetap ditagih per quantity).
-  let qty: number;
-  if (spec.isComments) qty = comments.split("\n").filter(Boolean).length;
-  else if (svc.type === "Subscriptions") qty = Number(extra.max) || 0;
-  else qty = quantity;
-
-  if (svc.type === "Subscriptions") {
-    if (!qty || qty < svc.min) return { ok: false, error: `min order: ${svc.min}` };
-    if (qty > svc.max) return { ok: false, error: `max order: ${svc.max}` };
-  } else if (!spec.isComments) {
-    if (!qty || qty < svc.min) return { ok: false, error: `min order: ${svc.min}` };
-    if (qty > svc.max) return { ok: false, error: `max order: ${svc.max}` };
+  if (spec.params.includes("usernames")) {
+    const list = validateUsernameList(extra.usernames);
+    if (list.error) return { ok: false, error: list.error };
+    extra.usernames = list.usernames.join("\n");
   }
+
+  // Kuantitas tertagih per tipe — paritas web + client. Package/Custom Comments
+  // Package = 1 pack, Mentions Custom List = jumlah username, Custom Comments =
+  // baris komen, Subscriptions = max; sisanya quantity.
+  const qty = billableQuantityFor(svc.type, svc.serviceName, {
+    quantity,
+    comments,
+    usernames: extra.usernames,
+    subscriptionMax: extra.max,
+  }).quantity;
+
+  if (!qty || qty < svc.min) return { ok: false, error: `min order: ${svc.min}` };
+  if (qty > svc.max) return { ok: false, error: `max order: ${svc.max}` };
 
   const level = user.level as UserLevel;
   // Gate aktivasi Reseller (paritas order web): wajib resellerActivated (bayar + confirm).
@@ -644,10 +664,10 @@ async function placeOrderAfterPricing(
         oid,
         sid: String(svc.providerServiceId),
         providerOrderId: "0",
-        user: link,
+        user: link || (username ? `@${normalizeOrderUsername(username)}` : ""),
         serviceName: svc.serviceName,
         serviceId: svc.id,
-        data: link,
+        data: link || (username ? `@${normalizeOrderUsername(username)}` : ""),
         komen: comments,
         quantity: qty,
         price: totalPrice,
@@ -660,6 +680,11 @@ async function placeOrderAfterPricing(
         providerId: svc.providerId,
         isApi: 1,
         isRefund: 0,
+        // Tipe link + username: simpan username untuk audit/CS (data/user = link).
+        manualNotes:
+          spec.needsLink && spec.needsUsername
+            ? `Username: @${normalizeOrderUsername(username)}`
+            : null,
         nextPollAt: new Date(Date.now() + 30 * 60_000),
       });
       // type "ord" (varchar(5) legacy) + note asciiSafe — kolom note utf8mb3,

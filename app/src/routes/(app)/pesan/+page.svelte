@@ -29,6 +29,12 @@
     type KindId,
   } from "@socio/core/catalog";
   import { qtyDivisorFor } from "@socio/core/pricing";
+  import {
+    billableQuantityFor,
+    countCommentLines,
+    parseUsernameList,
+    validateOrderUsername,
+  } from "@socio/core/order-input";
   import { formatRupiah, whitelabel } from "$lib/format";
   import { svcEventBadge } from "$lib/news-meta";
   import { applyAction, enhance } from "$app/forms";
@@ -171,13 +177,24 @@
   );
   // Komentar custom terdeteksi dari spec (type + fallback nama layanan).
   const isCustomComments = $derived(fieldSpec?.isComments ?? false);
-  const isSubscription = $derived(selectedService?.type === "Subscriptions");
-  const lineCount = $derived(komen.split("\n").filter(Boolean).length);
-  // Qty preview harus SAMA dgn server: Custom Comments → baris komen;
-  // Subscriptions → max per post; sisanya → stepper quantity.
-  const effectiveQty = $derived(
-    isCustomComments ? lineCount : isSubscription ? Number(extras.max) || 0 : quantity,
+  // Baris komen dinormalisasi (CRLF/trim/buang baris kosong) — sama dgn server.
+  const lineCount = $derived(countCommentLines(komen));
+  // Qty tertagih = single source of truth (paritas server + API):
+  // Package/Custom Comments Package → 1 pack; Custom Comments → baris komen;
+  // Mentions Custom List → jumlah username; Subscriptions → max; sisanya stepper.
+  const billable = $derived(
+    selectedService
+      ? billableQuantityFor(selectedService.type, selectedService.serviceName, {
+          quantity,
+          comments: komen,
+          usernames: extras.usernames,
+          subscriptionMax: extras.max,
+        })
+      : { quantity: 0, source: "quantity" as const },
   );
+  const effectiveQty = $derived(billable.quantity);
+  const isCommentsPack = $derived(isCustomComments && billable.source === "pack");
+  const usernameCount = $derived(parseUsernameList(extras.usernames).length);
   const specNeedsLink = $derived(fieldSpec?.needsLink ?? true);
   const specNeedsUsername = $derived(fieldSpec?.needsUsername ?? false);
   const specExtraParams = $derived<OrderParam[]>(fieldSpec?.extra ?? []);
@@ -241,11 +258,10 @@
   const linkReason = $derived(linkValid.ok === false ? linkValid.reason : "");
   const linkPlatform = $derived(linkValid.ok === true ? linkValid.platform : "");
 
+  // Validasi range memakai QTY TERTAGIH (bukan stepper mentah): komentar,
+  // username list, max subscription, dan pack semuanya ikut tervalidasi.
   const qtyOutOfRange = $derived(
-    !!selectedService &&
-      (fieldSpec?.hasQuantity ?? true) &&
-      ((!isCustomComments && quantity > 0 && quantity < selectedService.min) ||
-        quantity > selectedService.max),
+    !!selectedService && (effectiveQty < selectedService.min || effectiveQty > selectedService.max),
   );
 
   // Step indicator hidup (F2, presentasi saja): mengikuti state form yang ada.
@@ -254,10 +270,7 @@
     { label: "Layanan", done: !!selectedService },
     {
       label: "Order",
-      done:
-        (!specNeedsLink || linkOk) &&
-        !qtyOutOfRange &&
-        (isCustomComments ? lineCount > 0 : quantity >= (selectedService?.min ?? 0)),
+      done: (!specNeedsLink || linkOk) && !qtyOutOfRange && (!isCustomComments || lineCount > 0),
     },
   ]);
 
@@ -326,12 +339,13 @@
     !!expectedPlatform && linkOk && linkPlatform !== expectedPlatform,
   );
 
+  const usernameValid = $derived(!specNeedsUsername || validateOrderUsername(username) === null);
   const canSubmit = $derived(
     !!selectedService &&
       (!specNeedsLink || (!!link && linkValid.ok !== false && !platformMismatch)) &&
-      (!specNeedsUsername || username.trim().length > 0) &&
+      usernameValid &&
       specExtraParams.every((p) => (extras[p] ?? "").trim() !== "") &&
-      (isCustomComments ? lineCount > 0 : quantity >= (selectedService?.min ?? 0)) &&
+      (!isCustomComments || lineCount > 0) &&
       !qtyOutOfRange,
   );
   const placeholderByPlatform: Record<string, string> = {
@@ -382,20 +396,28 @@
 
   // ── Data loading: Kategori (dropdown) → Layanan (cards) ───────────────
   // Platform + kind = filter SEKUNDER client-side (narrow visible cards).
+  // Request token: respons kategori lama tidak boleh menimpa kategori baru
+  // saat user berpindah cepat (race F7 audit form order).
+  let servicesReqSeq = 0;
   async function loadServicesByCat(catId: number) {
     if (!catId) {
+      servicesReqSeq++;
       serviceList = [];
+      loadingServices = false;
       return;
     }
+    const seq = ++servicesReqSeq;
     loadingServices = true;
     try {
       const res = await fetch(`/pesan/services?categoryId=${catId}`);
+      if (seq !== servicesReqSeq) return;
       serviceList = res.ok ? await res.json() : [];
     } catch {
+      if (seq !== servicesReqSeq) return;
       serviceList = [];
       toast("Gagal memuat layanan", "error");
     } finally {
-      loadingServices = false;
+      if (seq === servicesReqSeq) loadingServices = false;
     }
   }
 
@@ -1538,11 +1560,15 @@
                   class="w-full rounded-xl border border-ink-200 p-3 text-sm outline-none transition-colors focus:border-primary"
                 ></textarea>
                 <div class="mt-1.5 flex items-center justify-between text-xs">
-                  <span class="text-ink-500">{lineCount} komentar = {lineCount} qty</span>
+                  <span class="text-ink-500">
+                    {isCommentsPack
+                      ? `${lineCount} komentar · 1 paket`
+                      : `${lineCount} komentar = ${lineCount} qty`}
+                  </span>
                   <span class="text-ink-500">Min {selectedService?.min ?? 0}</span>
                 </div>
               </div>
-            {:else if !isSubscription}
+            {:else if fieldSpec?.hasQuantity}
               <div>
                 <label class="mb-1.5 block text-sm font-bold">Jumlah</label>
                 <QtyStepper
@@ -1584,6 +1610,11 @@
                         placeholder={meta.ph}
                         class="w-full rounded-xl border border-ink-200 p-3 font-mono text-sm outline-none transition-colors focus:border-primary"
                       ></textarea>
+                      {#if p === "usernames"}
+                        <p class="mt-1.5 text-xs text-ink-500">
+                          {usernameCount} username = {usernameCount} qty
+                        </p>
+                      {/if}
                     {:else}
                       <input
                         id={`extra-${p}`}

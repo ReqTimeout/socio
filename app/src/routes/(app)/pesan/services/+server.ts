@@ -139,10 +139,16 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 
   // Mode agregasi jenis (untuk chip icon di client).
   if (url.searchParams.get("kinds") === "1" && platform) {
+    // Kontrak endpoint: categoryId/cat tetap berlaku saat mode agregasi jenis.
+    const categoryScope = categoryId || cat;
     const names = await db
       .select({ serviceName: services.serviceName })
       .from(services)
-      .where(eq(services.status, 1))
+      .where(
+        categoryScope
+          ? and(eq(services.status, 1), eq(services.categoryId, categoryScope))
+          : eq(services.status, 1),
+      )
       .limit(10000);
     const counts = new Map<KindId, number>();
     for (const r of names) {

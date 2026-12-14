@@ -866,6 +866,19 @@
             {detail.link}
           </span>
         </div>
+        {#if detail.manualNotes}
+          <div
+            class="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-ink-50/50"
+          >
+            <span class="flex items-center gap-1.5 text-ink-500">
+              <Icon name="user" size={12} stroke={2.5} />
+              Username / Catatan
+            </span>
+            <span class="max-w-[60%] break-all text-right text-xs font-medium text-ink-700">
+              {detail.manualNotes}
+            </span>
+          </div>
+        {/if}
         <div class="grid grid-cols-2 gap-2 rounded-lg bg-ink-50/40 p-2.5 sm:grid-cols-4">
           <div>
             <dt class="text-[10px] font-bold uppercase tracking-wide text-ink-400">Qty</dt>
